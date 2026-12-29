@@ -16,6 +16,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 |---|---|
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
+| `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
 | `prompt.md` | The bot's character and rules. **Edit this to make it yours** |
 | `dev-rules.md` | The rules for development work |
 | `config.json` | Your settings |
@@ -124,7 +125,7 @@ Needs [Python 3.10 or newer](https://www.python.org/downloads/) and about 2 GB o
 powershell -ExecutionPolicy Bypass -File .\install-voice.ps1
 ```
 
-Speech becomes text on your own PC. It can be slow on an older or busy PC, and it makes small mistakes in names and in mixed Bangla and English. Put your common words in `voiceHint`.
+Speech becomes text on your own PC. **This part is still experimental:** Bangla is often heard wrongly, so do not rely on it yet. It can also be slow on an older or busy PC. Put your common words in `voiceHint`.
 
 ## Step 8: Development with pull requests (optional)
 
@@ -155,6 +156,17 @@ Do this only after the bot has answered well for some days.
 6. Restart the bot and ask for something small, for example: `@Jarvis please change the button text on the login page to "Sign in"`.
 
 The bot posts the pull request link in the channel, sends you a private message, and tells you when GitHub's tests finish.
+
+## Step 9: Let Claude Code use Discord (optional)
+
+With this you can tell Claude Code on your PC things like *"read the support channel and summarise it"* or *"send this file to the team"*.
+
+```powershell
+npm ci
+claude mcp add discord --scope user -- node "D:/path/to/jarvis-discord-bot/server.mjs"
+```
+
+It uses the same bot token. To list server members, also turn on **Server Members Intent** in the Developer Portal. Read a message before you let Claude send it.
 
 ## Safety, already built in
 
