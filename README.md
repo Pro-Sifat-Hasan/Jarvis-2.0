@@ -213,6 +213,10 @@ If your project keeps notes in Markdown, the bot can use them: it then knows why
 "project": { "notes": { "branch": "origin/main", "paths": ["docs/notes"], "index": "README.md", "hide": ["security", "password", "pricing"] } }
 ```
 
+### Merging from Discord (optional)
+
+With `"ownerCanMerge": true` under `dev`, you can write `@Jarvis merge it`. Only the owner can. It merges only its own pull requests, only into `baseBranch`, only when every GitHub test passed, and never when `baseBranch` is also your live branch. It can never deploy.
+
 ### Screenshots of finished work (optional, for web projects)
 
 The bot can send a picture of the changed page with its "it is ready" message. It opens the page on your PC with made-up data: no login, no keys, no real customers. Claude checks the picture first, and when it is not good, none is sent. A change that touches server code gets no picture.

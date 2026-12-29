@@ -20,7 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeFileSync } from 'node:fs'
-import { build, ciResult, current, devReady, enqueueBuild, interrupted, prState } from './dev.mjs'
+import { build, canMerge, ciResult, current, devReady, enqueueBuild, interrupted, mergePr, prState } from './dev.mjs'
 import { config, DATA, local } from './config.mjs'
 import { idAt, isDone, markDone, readUpTo, setReadUpTo, unanswered } from './inbox.mjs'
 import { takeShots } from './shots.mjs'
@@ -144,12 +144,17 @@ function claudeExe() {
   throw new Error('Claude Code not found')
 }
 
+let asked = 0
 function think(prompt, images = [], dir = null, { system = systemPrompt(), model = MODEL, effort = config.effort || 'high' } = {}) {
   return new Promise((ok, fail) => {
     const [cmd, pre] = claudeExe()
+    // In a file: a command line on Windows holds only 32,000 characters.
+    const rules = join(DATA, `rules-${process.pid}-${asked++}.txt`)
+    writeFileSync(rules, system)
     const p = spawn(cmd, [...pre, '-p', '--model', model, '--effort', effort, '--tools', dir ? 'Read,Grep,Glob' : '', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--safe-mode', '--restricted',
       '--disable-slash-commands', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-      '--system-prompt', system], { cwd: dir || BLANK, windowsHide: true })
+      '--system-prompt-file', rules], { cwd: dir || BLANK, windowsHide: true })
+    p.on('close', () => rmSync(rules, { force: true }))
     let out = '', err = ''
     const t = setTimeout(() => { p.kill(); fail(new Error('timed out')) }, 400_000)
     p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
@@ -469,7 +474,7 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
   })
   let facts = ''; try { facts = readFileSync(join(HERE, 'knowledge.md'), 'utf8').slice(0, 8000) } catch {}
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
-  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), open_work: open, tagged, earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
+  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), can_merge: canMerge() && m.author.id === OWNER, open_work: open, tagged, earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
 
     const ready = Date.now()
     let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view) })
@@ -485,6 +490,18 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     if (mayDecide(settled) && settled.questions?.length) {
       remember(settled.pr, { questions: [] })
       dm(`**${nameOf(m)} is fine with it as it is:** ${settled.title}\nReady for your review: ${settled.url}`)
+    }
+    // A merge: the AI only says which one. That it is the owner, who wrote "merge" in this very message, is decided here.
+    const wanted = Number(text.match(/\[\[MERGE\s+#?(\d+)\s*\]\]/)?.[1])
+    if (wanted && m.author.id === OWNER && said.some(x => /\bm[ae]rge|মার্জ/i.test(x.content || ''))) {
+      const x = find(wanted), r = !x ? { no: 'it is not one of my own pull requests' } : paused() ? { no: 'I am paused' } : await mergePr(x.url, x.title).catch(e => { log('merge failed', e.message.slice(0, 200)); return { no: 'GitHub refused it' } })
+      if (r.merged) remember(wanted, { state: 'merged', questions: [] })
+      log(r.merged ? 'merged' : 'not merged', wanted, r.no || '')
+      const reply = await write(r.merged ? 'The owner asked you to merge this and you did. Say it in one or two short sentences: what is merged, and that it is not live until the next deploy.' : 'The owner asked you to merge this, but you could not. Say why in one or two short sentences, and what they can do.',
+        { work: x?.title, number: wanted, ...(r.merged ? { merged_into: r.into } : { why_not: r.no }) }, { language: config.ownerLanguage || 'simple English', fallback: r.merged ? `#${wanted} is merged into ${r.into}. It goes live with the next deploy.` : `I could not merge #${wanted}: ${r.no}.` })
+      const sent = await post(m.channel_id, { content: reply, message_reference: { message_id: last.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true }, flags: 4 })
+      talking.set(talk, Date.now())
+      return sent
     }
     if (text.includes('[[SILENT]]')) { log('silent', m.id); if (tagged) return; return void talking.delete(talk) }
     const emoji = text.match(/^\[\[REACT\s+(\S+?)\s*\]\]$/u)?.[1]

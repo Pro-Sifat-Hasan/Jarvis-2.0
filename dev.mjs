@@ -135,6 +135,23 @@ export async function build(job, { claude, log, dry = false, halted = () => fals
 /** 'open' | 'merged' | 'closed', or null when GitHub does not answer. */
 export const prState = url => run('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], { timeout: 15_000 }).then(s => s.trim().toLowerCase(), () => null)
 
+/** The owner's merge. Only the bot's own branch, only into the development branch, never the live one, and only when every check passed. */
+export const canMerge = () => DEV.ownerCanMerge === true && BASE !== (config.project?.liveBranch || 'origin/main').replace(/^origin\//, '')
+export async function mergePr(url, title) {
+  if (!canMerge()) return { no: 'merging is not switched on for this project' }
+  const p = JSON.parse(await run('gh', ['pr', 'view', url, '--json', 'state,baseRefName,headRefName,headRefOid,mergeable,isCrossRepository,statusCheckRollup,number'], { timeout: 30_000 }))
+  if (p.state !== 'OPEN') return { no: `it is already ${p.state.toLowerCase()}` }
+  if (p.baseRefName !== BASE || p.isCrossRepository || !p.headRefName.startsWith(`${DEV.branchPrefix || 'bot'}/`)) return { no: 'it is not one of my own changes for the development branch' }
+  const state = c => c.conclusion || c.state || c.status, checks = p.statusCheckRollup || []
+  const bad = checks.filter(c => !['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(state(c)))
+  if (!checks.length) return { no: 'GitHub has not tested it yet' }
+  if (bad.length) return { no: bad.some(c => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(state(c))) ? "GitHub's tests found a problem" : "GitHub's tests are still running" }
+  if (p.mergeable !== 'MERGEABLE') return { no: p.mergeable === 'CONFLICTING' ? 'it conflicts with newer work' : 'GitHub is still checking whether it fits; try again in a minute' }
+  // The commit that was tested, and no other.
+  await run('gh', ['pr', 'merge', url, '--squash', '--match-head-commit', p.headRefOid, '--subject', `${title} (#${p.number})`], { timeout: 60_000 })
+  return await prState(url) === 'merged' ? { merged: true, into: BASE } : { no: 'GitHub did not confirm it' }
+}
+
 /** Waits for GitHub's checks: 'passed' | 'failed: names' | 'still running' | 'none'. */
 export async function ciResult(pr) {
   for (let i = 0; i < 40; i++) {
