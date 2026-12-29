@@ -27,6 +27,7 @@ import { idAt, isDone, markDone, readUpTo, setReadUpTo, unanswered } from './inb
 import { withMentions } from './mentions.mjs'
 import { takeShots } from './shots.mjs'
 import { createMeetings } from './meetings.mjs'
+import { AGAIN, createTurn, withAdded } from './pending.mjs'
 import { createDecisions, decisionsIn } from './decisions.mjs'
 import { find, inChannel, latest, overdue, remember, untold, waitingFor } from './work.mjs'
 
@@ -36,6 +37,8 @@ const OWNER = config.ownerId, BOSS = config.ownerName
 const MODEL = config.model || 'opus'
 const PER_USER = 10, PER_USER_MS = 5 * 60_000, PER_DAY = 200, MAX_WAITING = 6
 const SETTLE_MS = 2500        // people split one thought over several messages
+const SETTLE_VOICE_MS = 6000  // the next voice message takes longer to record
+const TYPING_MS = 9000        // Discord repeats "is typing" about this often
 const BURST_MS = 3 * 60_000   // how far apart those messages can be
 const LISTEN_MS = 40_000      // without a tag: give people time to answer each other first
 const LISTEN_PER_DAY = 300
@@ -149,8 +152,9 @@ function claudeExe() {
 }
 
 let asked = 0
-function think(prompt, images = [], dir = null, { system = systemPrompt(), model = MODEL, effort = config.effort || 'high' } = {}) {
+function think(prompt, images = [], dir = null, { system = systemPrompt(), model = MODEL, effort = config.effort || 'high', signal } = {}) {
   return new Promise((ok, fail) => {
+    if (signal?.aborted) return fail(new Error('stopped'))
     const [cmd, pre] = claudeExe()
     // In a file: a command line on Windows holds only 32,000 characters.
     const rules = join(DATA, `rules-${process.pid}-${asked++}.txt`)
@@ -161,6 +165,7 @@ function think(prompt, images = [], dir = null, { system = systemPrompt(), model
     p.on('close', () => rmSync(rules, { force: true }))
     let out = '', err = ''
     const t = setTimeout(() => { p.kill(); fail(new Error('timed out')) }, 400_000)
+    signal?.addEventListener('abort', () => { clearTimeout(t); p.kill(); fail(new Error('stopped')) }, { once: true })
     p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
     p.on('error', e => { clearTimeout(t); fail(e) })
     p.stdin.on('error', () => {})
@@ -484,9 +489,10 @@ async function peopleIn(channel, me) {
 const handled = new Set()   // messages already covered by a reply
 const talking = new Map()   // "channel:person" -> when the bot last answered them
 
-async function answer(m, me, { tagged = true, listening = false, dry = false, missed = null, away = null, decided = null } = {}) {
+async function answer(m, me, { tagged = true, listening = false, dry = false, missed = null, away = null, decided = null, turn = null } = {}) {
   if (handled.has(m.id) && !decided) return
   const isPrivate = isOwnerDm(m)
+  const signal = turn?.begin()
   const at = x => Date.parse(x.timestamp)
   const [before, after] = await Promise.all([
     api('GET', `/channels/${m.channel_id}/messages?limit=${missed ? 100 : 40}&before=${m.id}`),
@@ -506,20 +512,23 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     since = all.slice(a).filter(x => !said.some(y => y.id === x.id))
   }
   if (decided) since = all.slice(b + 1)
+  let earlier = all.slice(0, a)
+  // Whatever they added while the bot was waiting or thinking, also when others wrote in between.
+  if (turn) ({ said, earlier } = withAdded(all, said, turn.messages.filter(x => !handled.has(x.id))))
   if (listening) {
     // Not addressed: stay out when somebody else has already replied, or it is just talk.
     if (!missed && all.slice(b + 1).some(x => x.author.id !== m.author.id)) return
     const brief = x => ({ from: x.author.id === me.id ? config.botName : nameOf(x), text: plain(x, me).slice(0, 1500) })
     await openFiles(said) // judge what was really said or shown
-    if (!await worthALook(all.slice(Math.max(0, a - 12), a).map(brief), said.map(brief), since.slice(0, 30).map(brief), (await imagesOf(said)).slice(0, 6))) { if (!dry) markDone(said.map(x => x.id)); return void log('not for the bot', m.id) }
+    if (!await worthALook(earlier.slice(-12).map(brief), said.map(brief), since.slice(0, 30).map(brief), (await imagesOf(said)).slice(0, 6))) { if (!dry) markDone(said.map(x => x.id)); return void log('not for the bot', m.id) }
   }
   // Everything in this message, plus the latest voice messages before it.
   const replied = said.map(x => x.referenced_message).filter(Boolean)
   const typing = () => { if (tagged && !dry) api('POST', `/channels/${m.channel_id}/typing`).catch(() => {}) }
   typing(); const tick = setInterval(typing, 8000)
   try {
-  const spoken = all.slice(0, a).filter(x => x.attachments?.some(isVoice)).slice(-2)
-  const near = all.slice(Math.max(0, a - 6), a).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse(), began = Date.now()
+  const spoken = earlier.filter(x => x.attachments?.some(isVoice)).slice(-2)
+  const near = earlier.slice(-6).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse(), began = Date.now()
   // Everything the answer needs, fetched side by side.
   const [, view, place, open, pics, listed] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(isPrivate ? null : m.channel_id), imagesOf([...said, ...replied, ...near]), peopleIn(m.channel_id, me)])
   // Without the member list, at least the people in this conversation can be tagged.
@@ -535,10 +544,15 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     ? { private_with_owner: true, decisions_waiting: decisions.waiting().map(x => ({ ...noteOf(x), ...(said.some(y => y.referenced_message?.id === x.dm) && { this_is_the_note_they_reply_to: true }) })) }
     : { owner_decisions: decisions.decided(m.channel_id).map(x => ({ about: x.note, asked_by: x.who, decision: x.answer, when: new Date(x.answeredAt).toString() })), ...(decided && { just_decided: { about: decided.note, decision: decided.answer } }) }
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
-  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && (builders().includes(m.author.id) || Boolean(decided)), can_merge: canMerge() && m.author.id === OWNER, open_work: open, ...rulings, tagged, can_tag: people.slice(0, 100).map(p => p.names[0]), earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away }), ...((missed || decided) && { written_since: since.map(line) }) }, null, 1)
+  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && (builders().includes(m.author.id) || Boolean(decided)), can_merge: canMerge() && m.author.id === OWNER, open_work: open, ...rulings, tagged, can_tag: people.slice(0, 100).map(p => p.names[0]), earlier_messages: earlier.map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away }), ...((missed || decided) && { written_since: since.map(line) }) }, null, 1)
 
     const ready = Date.now()
-    let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view) })
+    if (turn?.fresh) return AGAIN
+    let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view), signal }).catch(e => { if (turn?.fresh) return AGAIN; throw e })
+    if (text === AGAIN) return AGAIN
+    // Still typing: the rest of the thought is on its way.
+    for (const until = Date.now() + 20_000; turn && !turn.fresh && isTyping(m) && Date.now() < until;) await sleep(300)
+    if (turn && !turn.close()) return AGAIN
     log('thought', m.id, `${((Date.now() - ready) / 1000).toFixed(0)}s, prepared in ${((ready - began) / 1000).toFixed(1)}s`)
     if (dry) return { content: withMentions(text, people).text }
     for (const x of said) handled.add(x.id)
@@ -623,12 +637,21 @@ const toOthers = m => Boolean(m.mentions?.length || m.mention_roles?.length || m
 // Only the owner gives commands, but anybody may send the bot out of a call.
 const isCommand = (m, me) => (callsMe(m, me) || isOwnerDm(m)) && (m.author.id === OWNER ? /^(<@[!&]?\d+>|\s)*(pause|resume|status|join|leave)[.!]?\s*$/i : /^(<@[!&]?\d+>|\s)*leave[.!]?\s*$/i).test(m.content)
 const seen = new Set(), recent = new Map(), settling = new Map(), queues = new Map()
+const turns = new Map()        // "channel:person" -> the answer they are waiting for
+const typed = new Map()        // "channel:person" -> when they were last seen typing
+const isTyping = m => Date.now() - (typed.get(`${m.channel_id}:${m.author.id}`) || 0) < TYPING_MS
+const settleMs = m => (m.attachments?.some(isVoice) ? SETTLE_VOICE_MS : SETTLE_MS)
 let day = '', today = 0, listened = 0, waiting = 0
 function onMessage(m, me) {
   if ((!m.guild_id && !isOwnerDm(m)) || m.author.bot || m.webhook_id || seen.has(m.id)) return
   const key = `${m.channel_id}:${m.author.id}`, now = Date.now()
   let tagged = callsMe(m, me) || isOwnerDm(m)
   if (isCommand(m, me)) { seen.add(m.id); return void ownerCommand(m, me).catch(e => log('command failed', e.message)) }
+  typed.delete(key)
+  // They are still waiting for an answer: this belongs to it, tagged or not.
+  const turn = turns.get(key)
+  if (turn && !turn.closed && (tagged || !toOthers(m)) && turn.add(m, tagged)) { seen.add(m.id); return void log('added to the open answer', m.id) }
+  if (turn?.tagged && !toOthers(m)) tagged = true
   const open = settling.get(key)
   let listening = false
   if (!tagged && !open) {
@@ -643,7 +666,13 @@ function onMessage(m, me) {
   seen.add(m.id); if (seen.size > 500) seen.delete(seen.values().next().value)
   tagged ||= !!open?.tagged
   clearTimeout(open?.timer)
-  settling.set(key, { tagged, listening, timer: setTimeout(() => { settling.delete(key); enqueue(m, me, tagged, listening) }, listening ? LISTEN_MS : SETTLE_MS) })
+  const since = open?.since || now, all = [...(open?.all || []), m], entry = { tagged, listening, since, all }
+  const go = () => {
+    if (!listening && isTyping(m) && Date.now() - since < 30_000) return void (entry.timer = setTimeout(go, 500))
+    settling.delete(key); enqueue(all, me, tagged, listening)
+  }
+  entry.timer = setTimeout(go, listening ? LISTEN_MS : settleMs(m))
+  settling.set(key, entry)
 }
 
 // ── Live talking in a voice channel: "@bot join" and "@bot leave" ──
@@ -777,7 +806,8 @@ async function ownerCommand(m, me) {
   return true
 }
 
-function enqueue(m, me, tagged, listening) {
+function enqueue(all, me, tagged, listening) {
+  const m = all.at(-1)
   if (paused()) return log('paused, not answered', m.id)
   const now = Date.now(), d = new Date().toDateString()
   if (d !== day) { day = d; today = 0; listened = 0 }
@@ -786,16 +816,30 @@ function enqueue(m, me, tagged, listening) {
   if (listening) { if (listened++ >= LISTEN_PER_DAY) return } else { recent.set(m.author.id, [...mine, now]); today++ }
   waiting++
   // One reply at a time per channel; channels don't wait for each other.
-  inTurn(m, me, { tagged, listening }).finally(() => { waiting-- })
+  const key = `${m.channel_id}:${m.author.id}`, turn = createTurn(all[0], { tagged, listening })
+  for (const x of all.slice(1)) turn.add(x)
+  turns.set(key, turn)
+  inTurn(m, me, { tagged, listening, turn }).finally(() => { waiting--; if (turns.get(key) === turn) turns.delete(key) })
+}
+/** Answers, and starts again whenever the person added something before the answer was out. */
+async function answerAll(m, me, how) {
+  const turn = how.turn
+  if (!turn) return answer(m, me, how)
+  for (let r = AGAIN; ;) {
+    r = await answer(turn.last, me, { ...how, tagged: turn.tagged, listening: turn.listening })
+    if (r !== AGAIN && (turn.closed || turn.close())) return r
+    log('starting again with', turn.messages.length, 'messages')
+    for (const until = Date.now() + 30_000; Date.now() < until && (Date.now() - turn.lastAt < settleMs(turn.last) || isTyping(turn.last));) await sleep(200)
+  }
 }
 function inTurn(m, me, how) {
-  const q = (queues.get(m.channel_id) || Promise.resolve()).then(() => answer(m, me, how))
+  const q = (queues.get(m.channel_id) || Promise.resolve()).then(() => answerAll(m, me, how))
     .catch(async e => {
       log('failed', m.id, e.message)
       if (!how.tagged || handled.has(m.id)) return
       // Never leave somebody without an answer: once more, then say so.
       await sleep(how.missed ? 60_000 : 5000)
-      return await answer(m, me, how).catch(async e2 => {
+      return await answerAll(m, me, how).catch(async e2 => {
         log('failed again', m.id, e2.message)
         if (!handled.has(m.id)) await post(m.channel_id, { content: 'Ekhon ektu problem hocche, tai answer dite parlam na. Kichukkhon por abar bolben please.', message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true } }).catch(() => {})
       })
@@ -895,7 +939,7 @@ function connect(me) {
         beat = setInterval(heartbeat, p.d.heartbeat_interval)
         if (session) send(6, { token: token(), session_id: session, seq })
         else send(2, {
-          token: token(), intents: 1 | 128 | 512 | 4096 | 32768 | (seesPresence ? 256 : 0), // servers, who is in a voice channel, server messages, private messages, message text, who is online
+          token: token(), intents: 1 | 128 | 512 | 2048 | 4096 | 16384 | 32768 | (seesPresence ? 256 : 0), // servers, who is in a voice channel, server messages, private messages, who is typing (2048, 16384), message text, who is online
           properties: { os: process.platform, browser: 'bot', device: 'bot' },
           presence: ONLINE,
         })
@@ -906,6 +950,7 @@ function connect(me) {
       else if (p.t === 'READY') { session = p.d.session_id; resumeUrl = p.d.resume_gateway_url; send(3, ONLINE); log('online'); catchUp(me) }
       else if (p.t === 'RESUMED') { send(3, ONLINE); log('back online'); catching.then(() => { behind = false }) }
       else if (p.t === 'MESSAGE_CREATE') onMessage(p.d, me)
+      else if (p.t === 'TYPING_START') { typed.set(`${p.d.channel_id}:${p.d.user_id}`, Date.now()); if (typed.size > 500) typed.delete(typed.keys().next().value) }
       else if (p.t === 'GUILD_CREATE') for (const x of p.d.presences || []) presence.set(x.user.id, x.status)
       else if (p.t === 'PRESENCE_UPDATE') presence.set(p.d.user.id, p.d.status)
     }

@@ -127,6 +127,15 @@ powershell -ExecutionPolicy Bypass -File .\restart.ps1
 
 Changes to `prompt.md`, `knowledge.md`, `style.md`, `holds.md` and `builders.json` work at once.
 
+### Several messages in a row
+
+The bot gives one reply to everything a person writes in a row, text or voice:
+
+- It waits a moment for more (a little longer after a voice message, and while the person is typing).
+- When they add something while it is still thinking, it drops the unfinished answer and starts again with all of it. The added message needs no tag.
+- After five additions or four minutes it answers anyway, and later messages get their own reply.
+- Two people who ask at the same time each get their own reply.
+
 ### When the PC was off
 
 The bot only works while your PC is on. When it starts again (or the internet comes back), it reads what was written meanwhile and answers what is still open:
