@@ -12,7 +12,8 @@ import { config, DATA, local } from './config.mjs'
 
 const HOME = DATA, DEV = config.dev || {}, BASE = DEV.baseBranch || 'main'
 const REPO = join(HOME, 'dev-repo')
-const STATE = join(HOME, 'job.json')
+const STATE = join(HOME, 'job.json')   // the job that runs now
+const LIST = join(HOME, 'jobs.json')   // every job not finished yet, to survive a restart
 const MAX_FILES = DEV.maxFiles || 60, ROUNDS = 3, PER_DAY = DEV.perDay || 5
 const exec = promisify(execFile)
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...DEV.env }
@@ -148,6 +149,8 @@ export async function ciResult(pr) {
   return 'still running'
 }
 
+const listed = () => { try { return JSON.parse(readFileSync(LIST, 'utf8')) } catch { return [] } }
+const setList = l => writeFileSync(LIST, JSON.stringify(l))
 let tail = Promise.resolve(), day = '', count = 0, waiting = 0
 /** Queues a job; one at a time. Returns its place in the line, or 0 when today's limit is reached. */
 export function enqueueBuild(job, work) {
@@ -156,17 +159,20 @@ export function enqueueBuild(job, work) {
   if (count >= PER_DAY) return 0
   count++; waiting++
   const place = waiting
+  setList([...listed(), job])
   tail = tail.then(async () => {
     writeFileSync(STATE, JSON.stringify(job))
-    try { await work(job) } finally { waiting--; rmSync(STATE, { force: true }) }
+    try { await work(job) } finally { waiting--; rmSync(STATE, { force: true }); setList(listed().filter(j => j.message !== job.message)) }
   }).catch(() => {})
   return place
 }
 /** The job that is running now, or null. */
 export const current = () => { try { return JSON.parse(readFileSync(STATE, 'utf8')) } catch { return null } }
-/** A job that was cut off by a restart or shutdown, once. */
+/** The jobs that a restart or shutdown cut off, once. */
 export function interrupted() {
-  try { const j = JSON.parse(readFileSync(STATE, 'utf8')); rmSync(STATE, { force: true }); return j } catch { return null }
+  const l = listed()
+  rmSync(STATE, { force: true }); rmSync(LIST, { force: true })
+  return l
 }
 mkdirSync(HOME, { recursive: true })
 export const devReady = () => !!DEV.allowed?.length && existsSync(join(REPO, '.git'))

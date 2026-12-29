@@ -124,6 +124,17 @@ Stop-ScheduledTask 'Discord AI Bot'; Start-ScheduledTask 'Discord AI Bot'
 
 Changes to `prompt.md`, `knowledge.md`, `style.md`, `holds.md` and `builders.json` work at once.
 
+### When the PC was off
+
+The bot only works while your PC is on. When it starts again (or the internet comes back), it reads what was written meanwhile and answers what is still open:
+
+- One reply per person and channel, also when they wrote several messages.
+- It stays quiet when somebody else already answered or it is no longer needed.
+- Work that a shutdown cut off starts again once.
+- A `pause` you wrote meanwhile is obeyed first.
+
+It looks back at most 7 days. Change that with `"missed": { "days": 7 }` in `config.json` (0 turns it off). To see what it would answer, without posting: `node bot.mjs --missed 24`.
+
 ### You stay in control
 
 Only the owner can use these, by mentioning the bot:
