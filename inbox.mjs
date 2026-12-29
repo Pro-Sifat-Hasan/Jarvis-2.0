@@ -11,7 +11,7 @@ const save = () => { writeFileSync(FILE + '.tmp', JSON.stringify(box)); renameSy
 
 export const readUpTo = () => box.upTo
 export const setReadUpTo = t => { if (t > box.upTo) { box.upTo = t; save() } }
-export const markDone = ids => { box.done = [...new Set([...box.done, ...ids])].slice(-2000); save() }
+export const markDone = ids => { box.again = (box.again || []).filter(id => !ids.includes(id)); box.done = [...new Set([...box.done, ...ids])].slice(-2000); save() }
 export const isDone = id => box.done.includes(id)
 
 /** The Discord id a message sent at this time would have. */
@@ -28,6 +28,7 @@ export function unanswered(messages, ways) {
   // A reply points at the last of several messages in a row: the ones just before it are answered too.
   for (let i = messages.length - 1; i > 0; i--) if (closed.has(messages[i].id) && near(messages[i - 1], messages[i])) closed.add(messages[i - 1].id)
 
+  for (const id of box.again || []) closed.delete(id) // to be answered again: ids put there by hand while the bot was stopped
   const open = messages.filter(m => !m.author.bot && !m.webhook_id && !closed.has(m.id)), groups = []
   for (const person of new Set(open.map(m => m.author.id))) {
     const theirs = open.filter(m => m.author.id === person && !ways.command(m))

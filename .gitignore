@@ -1,9 +1,11 @@
 token.txt
+voice-key.txt
 config.json
 builders.json
 knowledge.md
 holds.md
 *.local.md
+*.local.mjs
 private-words.txt
 bot.log
 data/

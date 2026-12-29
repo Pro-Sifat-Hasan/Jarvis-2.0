@@ -157,13 +157,20 @@ This keeps all your own settings.
 
 ## Step 7: Voice messages (optional)
 
-Needs [Python 3.10 or newer](https://www.python.org/downloads/) and about 2 GB of space in `dataDir`.
+Claude cannot listen to audio itself, so an online service writes down what was said first. Two of them have a free tier.
+
+1. Make a key at [Google Gemini](https://aistudio.google.com/apikey) or [Groq](https://console.groq.com/keys). Google does not give the free tier to every account; the test below tells you.
+2. Save it (it is checked first, and stays on your PC):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-voice.ps1
+powershell -ExecutionPolicy Bypass -File .\set-voice-key.ps1
 ```
 
-Speech becomes text on your own PC. **This part is still experimental:** Bangla is often heard wrongly, so do not rely on it yet. It can also be slow on an older or busy PC. Put your common words in `voiceHint`.
+3. Test it with a recording: `node bot.mjs --voice-test "C:\path\voice.ogg"`
+
+Put names and words your team uses in `voiceHint`; it helps a lot with mixed languages. **Good to know:** on the free tier Google may use the content to improve its products. For private talk, use a paid key.
+
+Without a key, `install-voice.ps1` can do it on your own PC instead (needs Python and 2 GB). That is slower and often wrong in Bangla.
 
 ## Step 8: Development with pull requests (optional)
 
@@ -197,6 +204,23 @@ Do this only after the bot has answered well for some days.
 6. Restart the bot and ask for something small, for example: `@Jarvis please change the button text on the login page to "Sign in"`.
 
 The bot reacts with a thumbs-up and works quietly. When GitHub's tests are done, it posts one message with the link in the channel and sends you one private message.
+
+### Screenshots of finished work (optional, for web projects)
+
+The bot can send a picture of the changed page with its "it is ready" message. It opens the page on your PC with made-up data: no login, no keys, no real customers. Claude checks the picture first, and when it is not good, none is sent. A change that touches server code gets no picture.
+
+Install `puppeteer` in your web project, then add to `config.json`:
+
+```json
+"screens": {
+  "in": "frontend",
+  "start": ["node", "node_modules/next/dist/bin/next", "dev", "-H", "localhost", "-p", "{PORT}"],
+  "base": "http://localhost:{PORT}",
+  "dataPath": "/api/"
+}
+```
+
+If your pages need a signed-in user, describe it in `screens.local.md`, and put the answers every page needs in `screens.local.mjs` (`export const mocks = [{ path: '/api/me', body: { name: 'Demo' } }]`).
 
 ## Step 9: Let Claude Code use Discord (optional)
 
