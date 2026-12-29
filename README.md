@@ -19,6 +19,8 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
 | `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
+| `call.mjs`, `live.mjs`, `gate.mjs`, `sound.mjs` | Talking in a voice channel |
+| `call-prompt.md` | How it behaves in a call |
 | `work.mjs` | Remembers its open pull requests and questions |
 | `prompt.md` | The bot's rules for answering |
 | `style.md` | How it writes. **Edit this to make it sound like your team** |
@@ -137,12 +139,14 @@ It looks back at most 7 days. Change that with `"missed": { "days": 7 }` in `con
 
 ### You stay in control
 
-Only the owner can use these, by mentioning the bot:
+Only the owner can use these (except `leave`), by mentioning the bot:
 
 | Write | What happens |
 |---|---|
 | `@Jarvis pause` | It stops answering and reminding, and nothing more is pushed |
 | `@Jarvis resume` | It works again |
+| `@Jarvis join` | It joins the voice channel you are in and talks with you (step 7) |
+| `@Jarvis leave` | It leaves the call. Everybody can use this one |
 | `@Jarvis status` | What it is building, and which pull requests wait for whom |
 
 To see who is online (used only for reminders), turn on **Presence Intent** in the Developer Portal. Without it, reminders use fixed times.
@@ -171,6 +175,25 @@ powershell -ExecutionPolicy Bypass -File .\set-voice-key.ps1
 Put names and words your team uses in `voiceHint`; it helps a lot with mixed languages. **Good to know:** on the free tier Google may use the content to improve its products. For private talk, use a paid key.
 
 Without a key, `install-voice.ps1` can do it on your own PC instead (needs Python and 2 GB). That is slower and often wrong in Bangla.
+
+### Talking in a voice channel (optional)
+
+The bot can join a call and talk with you live. It needs a **Gemini** key from the steps above; a Groq key cannot do this.
+
+1. Install the two sound packages, then restart the bot:
+   ```powershell
+   npm ci --ignore-scripts
+   ```
+2. Give the bot the **Connect** and **Speak** permissions in Discord.
+3. Join a voice channel yourself and write `@Jarvis join` in a text channel. Say its name and ask something.
+
+It speaks only when somebody says its name, or when that same person goes on right after it spoke. Interrupt it by talking. For questions about your product it says that it is checking and looks in the code, which takes a little. In a call it can only talk: development is still requested in the chat.
+
+Only the owner can call it in. **Anybody can send it away** with `@Jarvis leave`. It also leaves when everybody is gone.
+
+**Tell your team:** while it is in the call, everything said there goes to Google, not only what is meant for the bot. The bot itself keeps no sound and no text of it. Use a paid key for private talk.
+
+Optional settings in `config.json`: `"call": { "voice": "Kore", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis" }`. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
 
 ## Step 8: Development with pull requests (optional)
 
