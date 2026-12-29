@@ -6,3 +6,5 @@ if (!existsSync(file)) { console.error('config.json is missing. Copy config.exam
 export const config = { botName: 'Jarvis', ownerName: 'the owner', about: 'our team', ...JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) }
 export const DATA = resolve(here, config.dataDir || 'data')
 mkdirSync(DATA, { recursive: true })
+/** Your own additions, in a file that is not shared. '' when there is none. */
+export const local = f => { try { return '\n' + readFileSync(join(here, f), 'utf8') } catch { return '' } }

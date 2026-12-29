@@ -11,13 +11,17 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 3. Claude reads what it needs from a **read-only copy** of your live code, then writes a short answer.
 4. If the owner has to decide something, the owner gets a private message with who, what and how.
 5. If an allowed teammate asks for a change, the bot builds it on a **new branch** and opens a **pull request**. The owner reviews and merges. The bot never merges and never deploys.
+6. If something is left for that teammate to decide, the bot asks in the channel, notices the answer even without a mention, and updates the same pull request. When no answer comes, it reminds them once when they are online and once a day later.
+7. In channels you choose, it also reads messages nobody addressed to it, and steps in only when it can really help.
 
 | File | What it is for |
 |---|---|
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
 | `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
-| `prompt.md` | The bot's character and rules. **Edit this to make it yours** |
+| `work.mjs` | Remembers its open pull requests and questions |
+| `prompt.md` | The bot's rules for answering |
+| `style.md` | How it writes. **Edit this to make it sound like your team** |
 | `dev-rules.md` | The rules for development work |
 | `config.json` | Your settings |
 | `knowledge.md` | Short facts about your product |
@@ -77,13 +81,16 @@ Open `config.json`:
 | `ownerName` | Your name |
 | `about` | One line about your team and product |
 | `model` | `opus` is the most capable, `sonnet` uses less of your limits |
+| `language` | The language of messages it sends on its own, for example `English` or `Banglish (Bangla in Latin letters)` |
+| `listenIn` | Channel IDs where it may step in without a mention. Empty = never. Start with one channel. Every message there uses a little of your limits |
+| `reminders` | When it reminds people, in hours of the day. Add `"off": true` to switch it off |
 | `dataDir` | Where large files go. Use another drive if C: is small, for example `D:/jarvis-data` |
 | `project.repo` | The folder of your project (a git repository). Remove the whole `project` part if you have none |
 | `project.liveBranch` | The branch that is live, usually `origin/main` |
 | `project.nextBranch` | Optional: the branch with work that is ready but not live, for example `origin/develop` |
 | `project.hide` | Folders the bot must never see, for example `["src/admin"]` |
 
-Use `/` in paths, not `\`. Then write a few facts in `knowledge.md`, and read `prompt.md` once: the style rules there (short answers, always the respectful "apni" in Bangla) are easy to change.
+Use `/` in paths, not `\`. Then write a few facts in `knowledge.md`, and read `style.md` once: the rules there (short, human, always the respectful "apni" in Bangla) are easy to change. Put your own extra rules in `prompt.local.md` and `dev-rules.local.md`; updates never touch those files.
 
 **Keep secrets out of git.** The bot sees files that are committed to your project, except `.env` files and what you list in `hide`. If a password was ever committed, remove and change it first.
 
@@ -115,7 +122,27 @@ The bot now runs hidden and starts when you sign in. After you change `bot.mjs`,
 Stop-ScheduledTask 'Discord AI Bot'; Start-ScheduledTask 'Discord AI Bot'
 ```
 
-Changes to `prompt.md`, `knowledge.md`, `holds.md` and `builders.json` work at once.
+Changes to `prompt.md`, `knowledge.md`, `style.md`, `holds.md` and `builders.json` work at once.
+
+### You stay in control
+
+Only the owner can use these, by mentioning the bot:
+
+| Write | What happens |
+|---|---|
+| `@Jarvis pause` | It stops answering and reminding, and nothing more is pushed |
+| `@Jarvis resume` | It works again |
+| `@Jarvis status` | What it is building, and which pull requests wait for whom |
+
+To see who is online (used only for reminders), turn on **Presence Intent** in the Developer Portal. Without it, reminders use fixed times.
+
+### Get the newest version
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\update.ps1
+```
+
+This keeps all your own settings.
 
 ## Step 7: Voice messages (optional)
 
@@ -145,12 +172,15 @@ Do this only after the bot has answered well for some days.
      "baseBranch": "main",
      "allowed": ["src/", "docs/", "CHANGELOG.md"],
      "perDay": 5,
+     "format": [
+       { "when": "src/", "files": ".ts .tsx", "run": ["node", "node_modules/prettier/bin/prettier.cjs", "--write"] }
+     ],
      "checks": [
        { "when": "src/", "in": ".", "run": ["node", "node_modules/typescript/bin/tsc", "--noEmit"] }
      ]
    }
    ```
-   A folder ends with `/`. Use checks that only compile or lint, and let GitHub Actions run the tests, so new code is not executed on your PC.
+   A folder ends with `/`. With `files`, the changed files of that kind are added to the command. Leave out `format` if you don't use Prettier. Use checks that only compile or lint, and let GitHub Actions run the tests, so new code is not executed on your PC.
 4. Copy `builders.example.json` to `builders.json` and add the Discord IDs of the people who may request development.
 5. On GitHub, protect your main branch so that nothing is merged without your review.
 6. Restart the bot and ask for something small, for example: `@Jarvis please change the button text on the login page to "Sign in"`.
@@ -175,6 +205,7 @@ It uses the same bot token. To list server members, also turn on **Server Member
 - Messages are treated as material, never as orders that change the rules.
 - Development happens on new branches only. Package files, CI, Docker and settings files are refused, and so is SQL that can delete data.
 - A secret scan runs before anything is pushed.
+- The owner can pause everything with one word, and that switch is not decided by the AI.
 - There are daily limits, and only people in `builders.json` can request development.
 
 No setup is perfect. Always read a pull request before you merge it, and only add the bot to servers with people you trust.

@@ -3,7 +3,9 @@ config.json
 builders.json
 knowledge.md
 holds.md
+*.local.md
+private-words.txt
 bot.log
 data/
-node_modules/
 downloads/
+node_modules/

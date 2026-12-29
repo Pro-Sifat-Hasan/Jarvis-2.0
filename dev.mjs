@@ -8,14 +8,14 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { config, DATA } from './config.mjs'
+import { config, DATA, local } from './config.mjs'
 
 const HOME = DATA, DEV = config.dev || {}, BASE = DEV.baseBranch || 'main'
 const REPO = join(HOME, 'dev-repo')
 const STATE = join(HOME, 'job.json')
 const MAX_FILES = DEV.maxFiles || 60, ROUNDS = 3, PER_DAY = DEV.perDay || 5
 const exec = promisify(execFile)
-const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...DEV.env }
 
 async function run(cmd, args, opt = {}) {
   const r = await exec(cmd, args, { cwd: REPO, env, windowsHide: true, timeout: 15 * 60_000, maxBuffer: 32e6, ...opt })
@@ -25,7 +25,7 @@ const git = (...a) => run('git', a)
 // A check returns '' when it passes, otherwise what went wrong.
 const check = (cmd, args, opt) => run(cmd, args, opt).then(() => '', e => `${e.stdout || ''}\n${e.stderr || ''}`.trim().slice(-5000) || e.message)
 
-const rules = () => readFileSync(join(import.meta.dirname, 'dev-rules.md'), 'utf8').replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about).replaceAll('{ALLOWED}', (DEV.allowed || []).join(', '))
+const rules = () => readFileSync(join(import.meta.dirname, 'dev-rules.md'), 'utf8').replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about).replaceAll('{ALLOWED}', (DEV.allowed || []).join(', ')) + local('dev-rules.local.md')
 
 function agent(claude, prompt) {
   return new Promise((ok, fail) => {
@@ -68,23 +68,33 @@ async function refused(list) {
   }
   return bad
 }
+// A check: {when: "folder/", in: "folder", run: [...], files: ".go"}. With "files", the
+// changed files of that kind are added to the command. Formatters ("format") run first.
 async function problems(list) {
-  const due = (DEV.checks || []).filter(c => list.some(x => x.file.startsWith(c.when || '')))
-  return (await Promise.all(due.map(c => check(c.run[0], c.run.slice(1), { cwd: join(REPO, c.in || '.') })))).filter(Boolean)
+  const due = kind => (DEV[kind] || []).filter(c => list.some(x => x.file.startsWith(c.when || ''))).flatMap(c => {
+    const root = c.in ? c.in + '/' : ''
+    const files = c.files ? list.filter(x => x.how !== 'D' && x.file.startsWith(c.when || root) && c.files.split(' ').some(e => x.file.endsWith(e))).map(x => x.file.slice(root.length)) : []
+    return c.files && !files.length ? [] : [() => check(c.run[0], [...c.run.slice(1), ...files], { cwd: join(REPO, c.in || '.') })]
+  })
+  for (const f of due('format')) await f()
+  return (await Promise.all(due('checks').map(f => f()))).filter(Boolean)
 }
 
 const line = (s, n) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/@/g, '@\u200b').trim().slice(0, n)
 const bullets = (a, box = '-') => (a || []).slice(0, 6).map(x => `${box} ${line(x, 300)}`).join('\n')
 
 /** Does one job. Returns {pr,title,summary,...} | {blocked} | throws. */
-export async function build(job, { claude, log, dry = false }) {
+export async function build(job, { claude, log, dry = false, halted = () => false }) {
+  const stopIfHalted = () => { if (halted()) throw new Error('the owner paused the bot') }
+  stopIfHalted()
   const stamp = new Date().toISOString().slice(2, 16).replace(/\D/g, '')
   const slug = job.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'request'
-  const branch = `bot/${slug}-${stamp}`
-  await git('fetch', '-q', 'origin', BASE)
+  // An update goes onto the branch of the pull request it belongs to.
+  const old = job.update, branch = old ? old.branch : `${DEV.branchPrefix || 'bot'}/${slug}-${stamp}`, from = old ? branch : BASE
+  await git('fetch', '-q', 'origin', `+refs/heads/${from}:refs/remotes/origin/${from}`)
   await git('reset', '-q', '--hard'); await git('clean', '-fdq')
-  await git('checkout', '-q', '-B', branch, `origin/${BASE}`)
-  const request = JSON.stringify({ title: job.title, request: job.spec, asked_by: job.who, channel: job.where }, null, 1)
+  await git('checkout', '-q', '-B', branch, `origin/${from}`)
+  const request = JSON.stringify({ title: job.title, request: job.spec, asked_by: job.who, channel: job.where, ...(old && { note: `This changes pull request "${old.title}", whose work is already in the folder. Its original request: ${old.spec}` }) }, null, 1)
   let said, wrong = [], list = []
   for (let i = 0; i < ROUNDS; i++) {
     said = await agent(claude, i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks found the problems below. Fix them and return the full JSON for the whole change again.\n\n${wrong.join('\n\n').slice(0, 12000)}`)
@@ -102,11 +112,17 @@ export async function build(job, { claude, log, dry = false }) {
   await git('add', '-A')
   const leak = await check('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'])
   if (leak) throw new Error('the secret scan stopped it')
-  const result = { title, branch, files: list.length, summary: said.summary || [], test: said.test || [], decisions: said.decisions || [], sql: list.some(x => x.file.endsWith('.sql')) }
+  const result = { title, branch, files: list.length, summary: said.summary || [], test: said.test || [], decisions: said.decisions || [], questions: (said.questions || []).slice(0, 2).map(q => line(q, 500)), people: line(said.for_people, 500), sql: list.some(x => x.file.endsWith('.sql')) }
   if (dry) return result
+  stopIfHalted()
   await git('commit', '-q', '-m', title, '-m', bullets(said.summary))
   // A new branch only, named here, never forced.
   await git('push', '-q', 'origin', `HEAD:refs/heads/${branch}`)
+  if (old) {
+    result.pr = old.url
+    await run('gh', ['pr', 'comment', old.url, '--body', `Updated after the answer from ${line(job.who, 60)}:\n\n${bullets(said.summary)}`]).catch(() => {})
+    return result
+  }
   const body = [`## What & why\n\n${line(job.spec, 1500)}\n\nRequested by ${line(job.who, 60)} in #${line(job.where, 60)} on Discord.`, `## Changes\n\n${bullets(said.summary)}`,
     `## How to check\n\n${bullets(said.test, '- [ ]')}`, said.decisions?.length ? `## Please confirm\n\n${bullets(said.decisions, '- [ ]')}` : '',
     `## Notes\n\n- Compiled and linted before opening; the tests run in CI on this PR.\n${result.sql ? '- **Has a database migration.** It is applied by the next deploy.\n' : ''}- Not merged and not live.`].filter(Boolean).join('\n\n')
@@ -114,6 +130,9 @@ export async function build(job, { claude, log, dry = false }) {
   result.pr = (await run('gh', ['pr', 'create', '--base', BASE, '--head', branch, '--title', title, '--body-file', f])).trim().split('\n').pop()
   return result
 }
+
+/** 'open' | 'merged' | 'closed', or null when GitHub does not answer. */
+export const prState = url => run('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], { timeout: 15_000 }).then(s => s.trim().toLowerCase(), () => null)
 
 /** Waits for GitHub's checks: 'passed' | 'failed: names' | 'still running'. */
 export async function ciResult(pr) {
@@ -142,6 +161,8 @@ export function enqueueBuild(job, work) {
   }).catch(() => {})
   return place
 }
+/** The job that is running now, or null. */
+export const current = () => { try { return JSON.parse(readFileSync(STATE, 'utf8')) } catch { return null } }
 /** A job that was cut off by a restart or shutdown, once. */
 export function interrupted() {
   try { const j = JSON.parse(readFileSync(STATE, 'utf8')); rmSync(STATE, { force: true }); return j } catch { return null }

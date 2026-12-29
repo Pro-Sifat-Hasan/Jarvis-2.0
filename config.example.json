@@ -4,6 +4,15 @@
   "ownerName": "Your Name",
   "about": "We are a small team that builds ... for ...",
   "model": "opus",
+  "language": "English",
+  "listenIn": [],
+  "reminders": {
+    "firstHours": 3,
+    "onlineMinutes": 45,
+    "againHours": 20,
+    "from": 10,
+    "to": 21
+  },
   "dataDir": "data",
   "voiceHint": "Your product name, page names, common English words your team uses",
   "project": {
@@ -13,8 +22,10 @@
   },
   "dev": {
     "baseBranch": "main",
+    "branchPrefix": "bot",
     "allowed": [],
     "perDay": 5,
+    "format": [],
     "checks": []
   }
 }
