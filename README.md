@@ -19,7 +19,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
 | `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
-| `call.mjs`, `live.mjs`, `gate.mjs`, `sound.mjs` | Talking in a voice channel |
+| `call.mjs`, `live.mjs`, `turns.mjs`, `memory.mjs`, `sound.mjs` | Talking in a voice channel |
 | `call-prompt.md` | How it behaves in a call |
 | `work.mjs` | Remembers its open pull requests and questions |
 | `prompt.md` | The bot's rules for answering |
@@ -187,13 +187,13 @@ The bot can join a call and talk with you live. It needs a **Gemini** key from t
 2. Give the bot the **Connect** and **Speak** permissions in Discord.
 3. Join a voice channel yourself and write `@Jarvis join` in a text channel. Say its name and ask something.
 
-It speaks only when somebody says its name, or when that same person goes on right after it spoke. Interrupt it by talking. For questions about your product it says that it is checking and looks in the code, which takes a little. In a call it can only talk: development is still requested in the chat.
+It speaks only when somebody says its name, or when the person who called it goes on talking to it: one call by name is enough for a conversation. A quick check decides for every sentence whether it is meant for the bot or for a colleague. When you are alone with it, you need no name. It waits until nobody is talking, and stops when somebody talks over it; a short "hmm" does not stop it. For questions about your product it says that it is checking and looks in the code, which takes a little. In a call it can only talk: development is still requested in the chat.
 
 Only the owner can call it in. **Anybody can send it away** with `@Jarvis leave`. It also leaves when everybody is gone.
 
-**Tell your team:** while it is in the call, everything said there goes to Google, not only what is meant for the bot. The bot itself keeps no sound and no text of it. Use a paid key for private talk.
+**Tell your team:** while it is in the call, everything said there goes to Google, not only what is meant for the bot. It is written down with names so you can ask "what did we decide?" or "what did I miss?"; those notes go to Claude when somebody asks. They are only in the bot's memory and are gone when it leaves. No sound is kept. Use a paid key for private talk.
 
-Optional settings in `config.json`: `"call": { "voice": "Kore", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis" }`. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
+Optional settings in `config.json`: `"call": { "voice": "Charon", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis" }`. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
 
 ## Step 8: Development with pull requests (optional)
 

@@ -12,14 +12,13 @@ export function pcmForDiscord(b) {
   return Buffer.from(out.buffer)
 }
 
-/** Takes n samples from every person's queue (a list of Int16Array) and adds them up. */
-export function mix(queues, n) {
-  const sum = new Int32Array(n)
-  for (const q of queues) for (let i = 0; i < n && q.length;) {
-    const part = q[0], take = Math.min(part.length, n - i)
-    for (let k = 0; k < take; k++) sum[i + k] += part[k]
-    i += take
-    if (take === part.length) q.shift(); else q[0] = part.subarray(take)
-  }
-  return Int16Array.from(sum, v => Math.max(-32768, Math.min(32767, v)))
+/** Somebody is talking, not only breathing or a fan. */
+export const loud = x => { let e = 0; for (const v of x) e += v * v; return e / x.length > 400 * 400 }
+
+/** Many small pieces as one. */
+export function join(parts) {
+  const out = new Int16Array(parts.reduce((n, p) => n + p.length, 0))
+  let i = 0
+  for (const p of parts) { out.set(p, i); i += p.length }
+  return out
 }

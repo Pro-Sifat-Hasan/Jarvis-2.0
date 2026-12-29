@@ -1,16 +1,17 @@
 // Live talking in a Discord voice channel. Joins only when the owner asks, says so in the chat,
-// and keeps no sound and no text of what was said. live.mjs is the speech service, gate.mjs decides when it may be heard.
+// and forgets everything that was said when it leaves (memory.mjs). live.mjs is the speech service, turns.mjs decides when it is the bot's turn.
 import { readFileSync } from 'node:fs'
 import { join as path } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { createGate } from './gate.mjs'
-import { LIVE_MODEL, startLive } from './live.mjs'
-import { mix, pcmForDiscord, toSamples } from './sound.mjs'
+import { startEar, startLive } from './live.mjs'
+import { createMemory } from './memory.mjs'
+import { join as together, loud, pcmForDiscord, toSamples } from './sound.mjs'
+import { createTurns, nameFinder } from './turns.mjs'
 
-const RATE = 16_000, TICK = 100, MAX_LOOKUPS = 30
+const RATE = 16_000, TICK = 100, MAX_LOOKUPS = 60
 
-/** gateway(op, data) sends to Discord and says whether it could; lookUp(question) -> text. */
-export function createCalls({ config, key, gateway, lookUp, log, facts, tell }) {
+/** gateway(op, data) sends to Discord and says whether it could; lookUp(question, said) and recall(question, said) -> text; judge({ who, people, said, last, heard, named, follows }) -> whether heard is meant for the bot. */
+export function createCalls({ config, key, gateway, lookUp, recall, judge, log, facts, tell, load = () => import('@discordjs/voice') }) {
   const set = { idleMinutes: 30, minutesPerDay: 180, ...config.call }
   const where = new Map() // person -> { guild, channel }, for everybody in a voice channel
   let me = null, call = null, joining = false, adapter = null, day = '', used = 0
@@ -40,27 +41,45 @@ export function createCalls({ config, key, gateway, lookUp, log, facts, tell }) 
     if (!key()) throw new Error('There is no voice key yet (README, step 7).')
     joining = true
     let live, connection
+    const ears = new Map() // person -> their own ears
     try {
       // Loaded here, so the bot also runs without these packages.
-      const voice = await import('@discordjs/voice').catch(() => { throw new Error('The voice packages are missing. Run "npm ci" in my folder.') })
+      const voice = await load().catch(() => { throw new Error('The voice packages are missing. Run "npm ci" in my folder.') })
       const { default: Opus } = await import('opusscript')
-      const gate = createGate({ name: config.botName, names: set.names })
-      const say = speaker(voice, gate)
-      let lookups = 0
-      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0 }
-      const system = readFileSync(path(import.meta.dirname, 'call-prompt.md'), 'utf8').replaceAll('{BOT}', config.botName).replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about) + facts()
-      live = await startLive({
-        key: key(), model: set.model || LIVE_MODEL, voice: set.voice, system, log,
-        on: {
-          audio: say.sound, interrupted: say.stop, done: say.done,
-          heard(t) { if (gate.heard(t)) { c.addressed = Date.now(); say.release() } },
-          async lookUp(q) {
-            if (!gate.open()) return 'Nobody asked you. Stay silent.'
-            if (++lookups > MAX_LOOKUPS) { gate.result(); return 'You have looked up enough in this call. Ask them to write the question in the chat.' }
-            const t = Date.now()
-            try { return await lookUp(q) } finally { gate.result(); log('call: looked something up in', `${((Date.now() - t) / 1000).toFixed(0)}s`) }
+      const nameOf = id => names(id) || 'Somebody'
+      const memory = createMemory({ nameOf })
+      const voices = { last: 0 } // when somebody was last heard talking
+      let spoken = '', lastSaid = '', lookups = 0
+      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0, deaf: 0 }
+      const gone = why => { log('call: speech service gone:', why); stop('The speech service stopped working, so I left the call.') }
+      const say = speaker(voice, voices, () => turns.spoke())
+      const turns = createTurns({
+        names: nameFinder(config.botName, set.names),
+        judge: (id, heard, how) => judge({ ...how, who: nameOf(id), people: people(c.channel).map(nameOf), said: memory.last(10, id), last: lastSaid, heard }),
+        bot: {
+          begin(id) {
+            c.addressed = Date.now(); say.fresh()
+            // It reads what was said since its last turn, so it can answer with the discussion in mind.
+            const news = memory.news(id).slice(-8000)
+            live.note(`[${news ? `Said in the call since your last turn, for you to know:\n${news}\n` : ''}Now ${nameOf(id)} talks to you.]`)
+            live.start()
           },
-          closed(why) { log('call: speech service gone:', why); stop('The speech service stopped working, so I left the call.') },
+          feed: pcm => live.hear(pcm), finish: () => live.end(), cut: say.cut, talking: say.talking,
+        },
+      })
+      const system = readFileSync(path(import.meta.dirname, 'call-prompt.md'), 'utf8').replaceAll('{BOT}', config.botName).replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about) + facts();
+      live = await startLive({
+        key: key(), model: set.model, voice: set.voice, system, log,
+        on: {
+          audio: say.sound,
+          said(t) { spoken += t },
+          done() { if (say.done() && spoken) { memory.said(spoken); lastSaid = spoken } spoken = ''; turns.done() },
+          async tool(name, q) {
+            if (++lookups > MAX_LOOKUPS) return 'You have looked up enough in this call. Ask them to write the question in the chat.'
+            const t = Date.now()
+            try { return await (name === 'ask_meeting' ? recall : lookUp)(q, memory.text()) } finally { log(`call: ${name} took`, `${((Date.now() - t) / 1000).toFixed(0)}s`) }
+          },
+          closed: gone,
         },
       })
       connection = voice.joinVoiceChannel({
@@ -74,44 +93,81 @@ export function createCalls({ config, key, gateway, lookUp, log, facts, tell }) 
         voice.entersState(connection, voice.VoiceConnectionStatus.Signalling, 5000), voice.entersState(connection, voice.VoiceConnectionStatus.Connecting, 5000),
       ]).then(() => voice.entersState(connection, voice.VoiceConnectionStatus.Ready, 20_000)).catch(() => { if (call === c) stop() })) // removed from the call, or the connection is gone
 
-      // Everybody's sound, per person; mixed ten times a second. Silence is sent too: that is how the end of a sentence is noticed.
-      const ears = new Map()
-      connection.receiver.speaking.on('start', id => {
-        const v = where.get(id)
-        if (id === me.id || v?.bot) return
-        if (c.speaking !== id) { c.speaking = id; gate.speaker(id); live.note(`[Speaking: ${names(id) || 'somebody'}]`) }
+      // Everybody is heard separately: their sound goes to their own ears, and to the voice when it is meant for the bot.
+      const words = [config.botName, ...(config.voiceHint || '').split(',').map(w => w.trim())].filter(Boolean)
+      function listenTo(id) {
         if (ears.has(id)) return
-        const opus = new Opus(RATE, 1), ear = { queue: [], close() { if (ears.get(id) !== ear) return; ears.delete(id); opus.delete() } }
-        ears.set(id, ear)
+        const e = { queue: [], voiced: 0, sent: Date.now(), ear: null, closed: false }
+        ears.set(id, e)
+        const lost = why => {
+          if (e.closed) return
+          forget(id); log('call: could not listen to somebody:', String(why).slice(0, 150))
+          if (++c.deaf > 8) gone(why) // roll() tries again
+        }
+        startEar({ key: key(), model: set.earModel, log, words: [...words, ...people(c.channel).map(nameOf)], on: {
+          text(t, final) { if (e.closed) return; c.deaf = 0; memory.heard(id, t, final); turns.text(id, t, final) },
+          closed: lost,
+        } }).then(ear => { if (e.closed) ear.close(); else e.ear = ear }, x => lost(x.message))
+      }
+      function forget(id) { const e = ears.get(id); if (!e) return; e.closed = true; ears.delete(id); e.ear?.close(); turns.left(id) }
+      const streams = new Map()
+      connection.receiver.speaking.on('start', id => {
+        if (id === me.id || where.get(id)?.bot || streams.has(id)) return
+        listenTo(id)
+        const opus = new Opus(RATE, 1), end = () => { if (streams.get(id) !== stream) return; streams.delete(id); opus.delete() }
         const stream = connection.receiver.subscribe(id, { end: { behavior: voice.EndBehaviorType.AfterInactivity, duration: 60_000 } })
+        streams.set(id, stream)
         stream.on('data', packet => {
-          if (ears.get(id) !== ear) return
-          try { ear.queue.push(toSamples(opus.decode(Buffer.from(packet.payload || packet))).slice()) } catch { return } // one broken packet
-          while (ear.queue.length > 50) ear.queue.shift() // never more than a second behind
+          if (streams.get(id) !== stream) return
+          let pcm
+          try { pcm = toSamples(opus.decode(Buffer.from(packet.payload || packet))).slice() } catch { return } // one broken packet
+          const voiced = loud(pcm), e = ears.get(id)
+          if (voiced) voices.last = Date.now()
+          if (e) { e.queue.push(pcm); if (voiced) e.voiced = Date.now(); while (e.queue.length > 500) e.queue.shift() }
+          turns.hear(id, pcm, voiced)
         })
-        stream.on('error', e => { log('call: lost a voice, listening again:', e.message.slice(0, 100)); ear.close() })
-        stream.on('close', ear.close)
+        stream.on('error', x => { log('call: lost a voice, listening again:', x.message.slice(0, 100)); end() })
+        stream.on('close', end)
       })
-      let sent = Date.now()
+      // Who is here, for the bot and for the notes.
+      let here = []
+      const roll = () => {
+        const now = people(c.channel)
+        now.forEach(listenTo)
+        if (now.length === here.length && now.every(id => here.includes(id))) return
+        for (const id of now) if (!here.includes(id)) memory.event(here.length ? `${nameOf(id)} joined the call` : `${nameOf(id)} is in the call`)
+        for (const id of here) if (!now.includes(id)) { memory.event(`${nameOf(id)} left the call`); forget(id) }
+        here = now; turns.alone(now.length === 1)
+        live.note(`[In the call now: ${now.map(nameOf).join(', ') || 'nobody'}.${now.length === 1 ? ' Only one person, so they are talking to you; they need not say your name.' : ''}]`)
+      }
+      roll()
+      const quiet = new Int16Array(RATE * TICK / 1000)
       const listen = setInterval(() => {
-        const n = Math.min(10, Math.floor((Date.now() - sent) / TICK))
-        if (n < 1) return
-        sent = n === 10 ? Date.now() : sent + n * TICK
-        const pcm = mix([...ears.values()].map(e => e.queue), n * RATE * TICK / 1000)
-        live.hear(Buffer.from(pcm.buffer))
+        const now = Date.now()
+        for (const e of ears.values()) {
+          if (!e.ear) continue
+          // After the last word a little silence, so the end is noticed; then only enough to keep the line open.
+          const pcm = e.queue.length ? together(e.queue.splice(0)) : now - e.voiced < 2000 || now - e.sent > 45_000 ? quiet : null
+          if (pcm) { e.ear.hear(pcm); e.sent = now }
+        }
+        turns.tick()
       }, TICK)
       const watch = setInterval(() => {
+        roll()
         const now = Date.now()
+        if (now - (c.kept || c.started) > 80_000) { c.kept = now; if (!say.talking()) live.note('[The call goes on.]') } // it hangs up after two quiet minutes
         c.alone = people(c.channel).length ? 0 : c.alone || now
         if (c.alone && now - c.alone > 30_000) return stop()
         if (now - c.addressed > set.idleMinutes * 60_000) return stop(`Nobody talked to me for ${set.idleMinutes} minutes, so I left the call.`)
         if (used + (now - c.started) / 60_000 > set.minutesPerDay) stop(`Today's limit of ${set.minutesPerDay} minutes in calls is reached, so I left.`)
       }, 5000)
+      c.notes = memory.text
       c.end = () => {
         clearInterval(listen); clearInterval(watch)
+        for (const id of [...ears.keys()]) forget(id)
+        memory.clear()
         used += (Date.now() - c.started) / 60_000
         say.stop(); live.close()
-        for (const e of [...ears.values()]) e.close()
         try { connection.destroy() } catch {}
         log('call: left after', `${((Date.now() - c.started) / 60_000).toFixed(1)} min`)
       }
@@ -132,28 +188,43 @@ export function createCalls({ config, key, gateway, lookUp, log, facts, tell }) 
     if (reason) tell(c.chat, reason)
     return true
   }
-  return { onEvent, channelOf, join, stop, active: () => Boolean(call) }
+  return { onEvent, channelOf, join, stop, active: () => Boolean(call), notes: () => call?.notes() ?? '' }
 }
 
-/** Plays what the speech service says, one turn after the other, and holds it back while the gate is closed. */
-function speaker(voice, gate) {
+/**
+ * Plays what the speech service says, one turn after the other, and begins only when nobody is
+ * talking. voices.last: when somebody was last heard; spoke(): it was heard until now.
+ */
+export function speaker(voice, voices, spoke = () => {}, { quietMs = 350, patienceMs = 8000 } = {}) {
   const player = voice.createAudioPlayer({ behaviors: { noSubscriber: voice.NoSubscriberBehavior.Play, maxMissedFrames: 100 } })
-  let held = [], turn = null, line = [], until = 0
-  const next = () => { if (player.state.status === voice.AudioPlayerStatus.Idle && line.length) player.play(voice.createAudioResource(line.shift(), { inputType: voice.StreamType.Raw })) }
-  player.on(voice.AudioPlayerStatus.Idle, next)
-  player.on('error', () => {})
-  const play = b => {
-    if (!turn) { turn = new PassThrough({ highWaterMark: 1 << 24 }); line.push(turn) }
-    turn.write(pcmForDiscord(b))
-    until = Math.max(until, Date.now()) + b.length / 48 // 48 bytes are a millisecond
-    gate.spoke(until)
-    next()
+  let turn = null, line = [], heard = false, muted = false, timer = null
+  const idle = () => player.state.status === voice.AudioPlayerStatus.Idle
+  function next() {
+    clearTimeout(timer)
+    if (!idle() || !line.length) return
+    const now = Date.now(), one = line[0]
+    if (now - voices.last < quietMs && now - one.at < patienceMs) { timer = setTimeout(next, 60); return }
+    line.shift(); one.played = true
+    player.play(voice.createAudioResource(one.sound, { inputType: voice.StreamType.Raw }))
   }
-  const release = () => { if (held.length && gate.open()) { const h = held; held = []; h.forEach(play) } }
+  player.on(voice.AudioPlayerStatus.Idle, () => { spoke(); next() })
+  player.on('error', () => {})
+  const silence = () => { clearTimeout(timer); line = []; turn = null; player.stop(true) }
   return {
-    player, release,
-    sound(b) { if (gate.open()) { release(); play(b) } else held.push(b) },
-    done() { turn?.end(Buffer.alloc(3840 * 5)); turn = null; held = []; gate.done() }, // a little silence, or the last word is cut
-    stop() { held = []; line = []; turn = null; if (until > Date.now()) { until = Date.now() } player.stop(true) },
+    player,
+    sound(b) {
+      if (muted) return
+      if (!turn) { turn = { sound: new PassThrough({ highWaterMark: 1 << 24 }), at: Date.now() }; line.push(turn) }
+      turn.sound.write(pcmForDiscord(b)); heard = true
+      next()
+    },
+    /** The turn is complete; says whether there was something to hear. */
+    done() { turn?.sound.end(Buffer.alloc(3840 * 5)); turn = null; muted = false; const was = heard; heard = false; return was }, // a little silence, or the last word is cut
+    /** Somebody took over: stop at once, also with what is still to come of this turn. */
+    cut() { muted = Boolean(turn); silence() },
+    /** A new question: what waits to be said is out of date. */
+    fresh() { if (line.length) { muted = Boolean(turn); line = []; turn = null } },
+    stop: silence,
+    talking: () => !idle(),
   }
 }
