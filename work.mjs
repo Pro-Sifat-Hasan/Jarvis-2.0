@@ -18,6 +18,8 @@ export function remember(pr, patch) {
 }
 export const find = pr => items.find(i => i.pr === pr)
 export const inChannel = channel => items.filter(i => i.channel === channel).slice(-6)
+/** The latest work everywhere, for the owner. */
+export const latest = () => items.slice(-12)
 export const waitingFor = (channel, person) => items.some(i => i.channel === channel && i.whoId === person && i.state === 'open' && i.questions?.length)
 /** Finished work nobody has been told about yet. */
 export const untold = () => items.filter(i => i.untold && i.state === 'open').map(i => i.pr)

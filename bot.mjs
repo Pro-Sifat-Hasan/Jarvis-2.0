@@ -27,7 +27,8 @@ import { idAt, isDone, markDone, readUpTo, setReadUpTo, unanswered } from './inb
 import { withMentions } from './mentions.mjs'
 import { takeShots } from './shots.mjs'
 import { createMeetings } from './meetings.mjs'
-import { find, inChannel, overdue, remember, untold, waitingFor } from './work.mjs'
+import { createDecisions, decisionsIn } from './decisions.mjs'
+import { find, inChannel, latest, overdue, remember, untold, waitingFor } from './work.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const API = 'https://discord.com/api/v10'
@@ -304,6 +305,29 @@ function noteForOwner(note, where, link) {
   return [`**Needs your decision** in #${where}`, ...lines, link].join('\n')
 }
 
+// ── Decisions: the owner gets a private note, answers it there, and the bot goes on where it was asked ──
+const decisions = createDecisions({ dir: DATA })
+/** Sends the owner a note and remembers where it came from: { channel, guild, message, who, whoId, where }. */
+async function askOwner(text, note, from) {
+  const sent = await dmOwner(text)
+  decisions.add(note.slice(0, 1500), from, sent.id)
+  return sent
+}
+/** A private message from the owner. Nobody else's private messages are read. */
+const isOwnerDm = m => !m.guild_id && m.author.id === OWNER
+/** Goes on in the conversation the note came from. Says whether something was written or started there. */
+async function carryOut(x, me) {
+  try {
+    if (x.message) {
+      const m = await api('GET', `/channels/${x.channel}/messages/${x.message}`)
+      return Boolean(await inTurn({ ...m, guild_id: x.guild }, me, { tagged: true, decided: x }))
+    }
+    // Asked in a voice call: there is no message to answer.
+    const text = await write('The owner has decided about something this person asked you for in a voice call. Tell them the decision in one or two short sentences. When it is approved, say that they can now ask you for it here.', { they_asked: x.note, owner_decided: x.answer, owner: BOSS }, { fallback: `${BOSS} decided: ${x.answer}` })
+    return Boolean(await post(x.channel, { content: `<@${x.whoId}> ${text}`.slice(0, 1900), allowed_mentions: { parse: [], users: [x.whoId] }, flags: 4 }))
+  } catch (e) { log('decision not carried out:', e.message); return false }
+}
+
 const nameOf = m => m.member?.nick || m.author.global_name || m.author.username
 function plain(m, me) {
   let t = m.content || ''
@@ -380,7 +404,9 @@ async function work(job) {
       log('build blocked', job.title)
       await tell(job, await write('You could not start this work. Say why in plain words, and ask the one thing you need if there is one. The owner knows too.', { work: job.title, why: r.blocked, owner: BOSS },
         { fallback: `${job.title}: kaj ta ekhono shuru korte parini. ${BOSS} ke karon ta janiyechi.` }))
-      return void await dm(`**Stopped, needs an answer** (#${job.where})\n${job.who} wants: ${job.title}\nWhy: ${r.blocked}\n${linkTo(job)}`)
+      const note = `**Stopped, needs an answer** (#${job.where})\n${job.who} wants: ${job.title}\nWhy: ${r.blocked}\n${linkTo(job)}`
+      if (job.whoId === OWNER) return void await dm(note)
+      return void await askOwner(note, `Wants: ${job.title}\nThe development stopped. Why: ${r.blocked}`, { channel: job.channel, guild: job.guild, message: job.message, who: job.who, whoId: job.whoId, where: job.where }).catch(e => log('DM failed:', e.message))
     }
     log('PR', r.pr)
     const pr = numberOf(r.pr)
@@ -410,7 +436,7 @@ async function work(job) {
 
 /** What the bot has open in this channel, with GitHub's state of now. */
 async function openWork(channel) {
-  const list = inChannel(channel)
+  const list = channel ? inChannel(channel) : latest()
   await Promise.all(list.filter(x => x.state === 'open').map(async x => { const now = await prState(x.url); if (now && now !== x.state) remember(x.pr, { state: now }) }))
   return list.map(({ pr, url, title, does, who, state, questions, untold }) => ({ pr, url, title, does, asked_by: who, state, ...(untold && { note: 'built; the last tests are running' }), waiting_for_answers_to: state === 'open' ? questions : [] }))
 }
@@ -437,7 +463,7 @@ async function followUp() {
 
 const channels = new Map()
 async function channelName(id) {
-  if (!channels.has(id)) channels.set(id, await api('GET', `/channels/${id}`).then(c => c.name + (c.topic ? ` (${c.topic})` : '')).catch(() => ''))
+  if (!channels.has(id)) channels.set(id, await api('GET', `/channels/${id}`).then(c => c.type === 1 ? `private message with ${BOSS}` : c.name + (c.topic ? ` (${c.topic})` : '')).catch(() => ''))
   return channels.get(id)
 }
 
@@ -458,8 +484,9 @@ async function peopleIn(channel, me) {
 const handled = new Set()   // messages already covered by a reply
 const talking = new Map()   // "channel:person" -> when the bot last answered them
 
-async function answer(m, me, { tagged = true, listening = false, dry = false, missed = null, away = null } = {}) {
-  if (handled.has(m.id)) return
+async function answer(m, me, { tagged = true, listening = false, dry = false, missed = null, away = null, decided = null } = {}) {
+  if (handled.has(m.id) && !decided) return
+  const isPrivate = isOwnerDm(m)
   const at = x => Date.parse(x.timestamp)
   const [before, after] = await Promise.all([
     api('GET', `/channels/${m.channel_id}/messages?limit=${missed ? 100 : 40}&before=${m.id}`),
@@ -478,6 +505,7 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     a = Math.max(0, all.findIndex(x => x.id === said[0].id))
     since = all.slice(a).filter(x => !said.some(y => y.id === x.id))
   }
+  if (decided) since = all.slice(b + 1)
   if (listening) {
     // Not addressed: stay out when somebody else has already replied, or it is just talk.
     if (!missed && all.slice(b + 1).some(x => x.author.id !== m.author.id)) return
@@ -493,7 +521,7 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
   const spoken = all.slice(0, a).filter(x => x.attachments?.some(isVoice)).slice(-2)
   const near = all.slice(Math.max(0, a - 6), a).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse(), began = Date.now()
   // Everything the answer needs, fetched side by side.
-  const [, view, place, open, pics, listed] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(m.channel_id), imagesOf([...said, ...replied, ...near]), peopleIn(m.channel_id, me)])
+  const [, view, place, open, pics, listed] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(isPrivate ? null : m.channel_id), imagesOf([...said, ...replied, ...near]), peopleIn(m.channel_id, me)])
   // Without the member list, at least the people in this conversation can be tagged.
   const talkers = all.flatMap(x => [x.author, ...(x.mentions || [])]).filter(u => u.id !== me.id && !listed.some(p => p.id === u.id))
   const people = [...listed, ...[...new Map(talkers.map(u => [u.id, u])).values()].map(u => ({ id: u.id, names: [u.global_name, u.username].filter(Boolean) }))]
@@ -502,8 +530,12 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     ...(x.referenced_message && { replying_to: { from: x.referenced_message.author.id === me.id ? `${config.botName} (you)` : nameOf(x.referenced_message), text: plain(x.referenced_message, me).slice(0, 1500) } }),
   })
   const facts = allFacts()
+  const noteOf = x => ({ number: x.number, asked_by: x.who, in: x.where, when: new Date(x.at).toString(), note: x.note, ...(x.answer && { already_decided: x.answer }) })
+  const rulings = isPrivate
+    ? { private_with_owner: true, decisions_waiting: decisions.waiting().map(x => ({ ...noteOf(x), ...(said.some(y => y.referenced_message?.id === x.dm) && { this_is_the_note_they_reply_to: true }) })) }
+    : { owner_decisions: decisions.decided(m.channel_id).map(x => ({ about: x.note, asked_by: x.who, decision: x.answer, when: new Date(x.answeredAt).toString() })), ...(decided && { just_decided: { about: decided.note, decision: decided.answer } }) }
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
-  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), can_merge: canMerge() && m.author.id === OWNER, open_work: open, tagged, can_tag: people.slice(0, 100).map(p => p.names[0]), earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
+  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && (builders().includes(m.author.id) || Boolean(decided)), can_merge: canMerge() && m.author.id === OWNER, open_work: open, ...rulings, tagged, can_tag: people.slice(0, 100).map(p => p.names[0]), earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away }), ...((missed || decided) && { written_since: since.map(line) }) }, null, 1)
 
     const ready = Date.now()
     let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view) })
@@ -514,11 +546,24 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     while (handled.size > 1000) handled.delete(handled.values().next().value)
     const last = mainOf(said), talk = `${m.channel_id}:${m.author.id}`
     // Decisions about open work: only from the person who asked for it, the owner or a builder.
-    const mayDecide = x => x && x.state === 'open' && x.channel === m.channel_id && [x.whoId, OWNER, ...builders()].includes(m.author.id)
+    const mayDecide = x => x && x.state === 'open' && (isPrivate || x.channel === m.channel_id) && [x.whoId, OWNER, ...builders()].includes(m.author.id)
     const settled = find(Number(text.match(/\[\[SETTLED\s+#?(\d+)\s*\]\]/)?.[1]))
     if (mayDecide(settled) && settled.questions?.length) {
       remember(settled.pr, { questions: [] })
       dm(`**${nameOf(m)} is fine with it as it is:** ${settled.title}\nReady for your review: ${settled.url}`)
+    }
+    // The owner answered a note: remember it, go on in that conversation, and say here what really happened.
+    const answers = isPrivate ? decisionsIn(text).filter(d => decisions.find(d.number)) : []
+    if (answers.length) {
+      const lines = []
+      for (const d of answers) {
+        const x = decisions.decide(d.number, d.answer), ok = await carryOut(x, me)
+        log('decision', x.number, ok ? 'carried out in' : 'saved, not told in', x.channel)
+        const place = `https://discord.com/channels/${x.guild || '@me'}/${x.channel}${x.message ? `/${x.message}` : ''}`
+        lines.push(ok ? `Done. I went on with ${x.who} in #${x.where}: ${place}` : `I saved your decision, but could not write to ${x.who} in #${x.where}. I will follow it when they write there again: ${place}`)
+      }
+      const more = text.replace(/\[\[[\s\S]*?\]\]/g, '').trim()
+      return post(m.channel_id, { content: [...lines, more].filter(Boolean).join('\n').slice(0, 1900), message_reference: { message_id: last.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true }, flags: 4 })
     }
     // A merge: the AI only says which one. That it is the owner, who wrote "merge" in this very message, is decided here.
     const wanted = Number(text.match(/\[\[MERGE\s+#?(\d+)\s*\]\]/)?.[1])
@@ -539,16 +584,17 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
         .catch(() => api('PUT', `/channels/${m.channel_id}/messages/${last.id}/reactions/${encodeURIComponent('👍')}/@me`))
       return void log('reacted', last.id)
     }
-    const asked = m.author.id !== OWNER && text.match(/\[\[OWNER\b:?([\s\S]*?)\]\]/)
+    const asked = m.author.id !== OWNER && !decided && text.match(/\[\[OWNER\b:?([\s\S]*?)\]\]/)
     let wantsOwner = false
     if (asked) {
       const note = asked[1].trim() || `Who: ${nameOf(m)}\nWants: ${plain(m, me).slice(0, 300)}`
       const where = (await channelName(m.channel_id)).split(' (')[0]
       // The note goes to the owner's DM; only if that fails is the owner tagged in the channel.
-      await dmOwner(noteForOwner(note, where, `https://discord.com/channels/${m.guild_id || last.guild_id || '@me'}/${m.channel_id}/${last.id}`))
+      const guild = m.guild_id || last.guild_id
+      await askOwner(noteForOwner(note, where, `https://discord.com/channels/${guild || '@me'}/${m.channel_id}/${last.id}`), note, { channel: m.channel_id, guild, message: last.id, who: nameOf(m), whoId: m.author.id, where })
         .then(() => log('DM to owner for', last.id), e => { wantsOwner = true; log('DM failed:', e.message) })
     }
-    const job = builders().includes(m.author.id) && devReady() && text.match(/\[\[BUILD\b\s*Title:\s*(.+?)\s*\n\s*Spec:\s*([\s\S]+?)\]\]\s*$/)
+    const job = (builders().includes(m.author.id) || decided) && devReady() && text.match(/\[\[BUILD\b\s*Title:\s*(.+?)\s*\n\s*Spec:\s*([\s\S]+?)\]\]\s*$/)
     const change = devReady() && text.match(/\[\[UPDATE\b\s*PR:\s*#?(\d+)\s*\n\s*Spec:\s*([\s\S]+?)\]\]\s*$/), target = change && find(Number(change[1]))
     text = text.replace(/\[\[(BUILD|UPDATE|OWNER)\b[\s\S]*?\]\]/g, '').replace(/\[\[[^\]]*\]\]/gu, '').trim().slice(0, 1900)
     if (!text && !job && !mayDecide(target)) return
@@ -564,7 +610,7 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     talking.set(talk, Date.now())
     if (mayDecide(target)) {
       remember(target.pr, { questions: [] }) // answered; the update may ask new ones
-      startBuild({ title: target.title, spec: change[2].trim().slice(0, 6000), update: { ...target }, who: nameOf(m), whoId: m.author.id, where: target.where, channel: m.channel_id, message: last.id, guild: m.guild_id || last.guild_id })
+      startBuild({ title: target.title, spec: change[2].trim().slice(0, 6000), update: { ...target }, ...(isPrivate && target.channel !== m.channel_id ? { who: target.who, whoId: target.whoId, channel: target.channel, message: target.message, guild: target.guild } : { who: nameOf(m), whoId: m.author.id, channel: m.channel_id, message: last.id, guild: m.guild_id || last.guild_id }), where: target.where })
     } else if (job) startBuild({ title: job[1].slice(0, 100), spec: job[2].trim().slice(0, 6000), who: nameOf(m), whoId: m.author.id, where: (await channelName(m.channel_id)).split(' (')[0], channel: m.channel_id, message: last.id, guild: m.guild_id || last.guild_id })
     log('answered', m.id, 'in', m.channel_id, 'with', sent.id)
     return sent
@@ -575,13 +621,13 @@ const callsMe = (m, me) => Boolean(m.mentions?.some(u => u.id === me.id) || [...
   || m.referenced_message?.author.id === me.id)
 const toOthers = m => Boolean(m.mentions?.length || m.mention_roles?.length || m.mention_everyone || m.referenced_message)
 // Only the owner gives commands, but anybody may send the bot out of a call.
-const isCommand = (m, me) => callsMe(m, me) && (m.author.id === OWNER ? /^(<@[!&]?\d+>|\s)*(pause|resume|status|join|leave)[.!]?\s*$/i : /^(<@[!&]?\d+>|\s)*leave[.!]?\s*$/i).test(m.content)
+const isCommand = (m, me) => (callsMe(m, me) || isOwnerDm(m)) && (m.author.id === OWNER ? /^(<@[!&]?\d+>|\s)*(pause|resume|status|join|leave)[.!]?\s*$/i : /^(<@[!&]?\d+>|\s)*leave[.!]?\s*$/i).test(m.content)
 const seen = new Set(), recent = new Map(), settling = new Map(), queues = new Map()
 let day = '', today = 0, listened = 0, waiting = 0
 function onMessage(m, me) {
-  if (!m.guild_id || m.author.bot || m.webhook_id || seen.has(m.id)) return
+  if ((!m.guild_id && !isOwnerDm(m)) || m.author.bot || m.webhook_id || seen.has(m.id)) return
   const key = `${m.channel_id}:${m.author.id}`, now = Date.now()
-  let tagged = callsMe(m, me)
+  let tagged = callsMe(m, me) || isOwnerDm(m)
   if (isCommand(m, me)) { seen.add(m.id); return void ownerCommand(m, me).catch(e => log('command failed', e.message)) }
   const open = settling.get(key)
   let listening = false
@@ -660,7 +706,7 @@ const changes = {
   async prepare({ person, name, request, said, call }) {
     prepared.delete(person)
     const r = await prepareChange({ name, request, said, chat: call.chat })
-    if (r.note && person !== OWNER) await dmOwner(noteForOwner(r.note, 'voice call', '')).catch(e => log('DM failed:', e.message))
+    if (r.note && person !== OWNER) await askOwner(noteForOwner(r.note, 'voice call', ''), r.note, { channel: call.chat, guild: call.guild, message: null, who: name, whoId: person, where: 'voice call' }).catch(e => log('DM failed:', e.message))
     if (!r.job) return `Not prepared. Tell them: ${r.text || 'this cannot be started from here.'}`
     prepared.set(person, { ...r.job, name, at: Date.now(), turn: call.turns })
     return `Prepared, NOT started. Title: ${r.job.title}. Details: ${r.job.spec.slice(0, 900)}\nSay in one or two sentences what will be built, and ask ${name} whether you should start.`
@@ -721,7 +767,7 @@ async function ownerCommand(m, me) {
   if (m.author.id !== OWNER || !['pause', 'resume', 'status'].includes(word)) return false
   if (word === 'pause') { writeFileSync(PAUSED, new Date().toISOString()); calls.stop() }
   if (word === 'resume') rmSync(PAUSED, { force: true })
-  const busy = current(), open = await openWork(m.channel_id)
+  const busy = current(), open = await openWork(isOwnerDm(m) ? null : m.channel_id)
   const text = word === 'pause' ? `Paused. I won't answer, remind anyone or push anything until you write "resume".${busy ? ` "${busy.title}" stops before it is pushed.` : ''}`
     : word === 'resume' ? 'I am back.'
       : [`I am ${paused() ? 'paused' : 'working normally'}.`, busy ? `Building now: ${busy.title}` : 'No development is running.',
@@ -749,7 +795,7 @@ function inTurn(m, me, how) {
       if (!how.tagged || handled.has(m.id)) return
       // Never leave somebody without an answer: once more, then say so.
       await sleep(how.missed ? 60_000 : 5000)
-      await answer(m, me, how).catch(async e2 => {
+      return await answer(m, me, how).catch(async e2 => {
         log('failed again', m.id, e2.message)
         if (!handled.has(m.id)) await post(m.channel_id, { content: 'Ekhon ektu problem hocche, tai answer dite parlam na. Kichukkhon por abar bolben please.', message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true } }).catch(() => {})
       })
@@ -765,10 +811,10 @@ const idle = () => !behind && !waiting && !settling.size
 
 /** Everything written since then, per channel, that still waits for the bot. */
 async function missedSince(from, me) {
-  const groups = [], commands = [], after = idAt(from)
-  for (const g of await api('GET', '/users/@me/guilds')) {
-    const threads = await api('GET', `/guilds/${g.id}/threads/active`).then(t => t.threads, () => [])
-    for (const c of [...await api('GET', `/guilds/${g.id}/channels`), ...threads]) {
+  const groups = [], commands = [], after = idAt(from), direct = await api('POST', '/users/@me/channels', { recipient_id: OWNER }).catch(() => null)
+  for (const g of [...await api('GET', '/users/@me/guilds'), ...(direct ? [{ direct }] : [])]) {
+    const threads = g.direct ? [] : await api('GET', `/guilds/${g.id}/threads/active`).then(t => t.threads, () => [])
+    for (const c of g.direct ? [g.direct] : [...await api('GET', `/guilds/${g.id}/channels`), ...threads]) {
       if (!c.last_message_id || BigInt(c.last_message_id) <= BigInt(after)) continue
       let list = [], next = after
       try {
@@ -781,7 +827,7 @@ async function missedSince(from, me) {
       } catch (e) { if (/Discord 40[34]/.test(e.message)) continue; throw e } // a channel it may not read
       for (const m of list) m.guild_id = g.id
       const ways = {
-        me: me.id, burst: BURST_MS, done: id => isDone(id) || seen.has(id), tagged: m => callsMe(m, me), toOthers, command: m => isCommand(m, me),
+        me: me.id, burst: BURST_MS, done: id => isDone(id) || seen.has(id), tagged: m => callsMe(m, me) || isOwnerDm(m), toOthers, command: m => isCommand(m, me),
         known: m => waitingFor(m.channel_id, m.author.id),
         listens: m => (config.listenIn || []).includes(m.channel_id) && Date.now() - Date.parse(m.timestamp) < LISTEN_BACK,
       }
@@ -849,7 +895,7 @@ function connect(me) {
         beat = setInterval(heartbeat, p.d.heartbeat_interval)
         if (session) send(6, { token: token(), session_id: session, seq })
         else send(2, {
-          token: token(), intents: 1 | 128 | 512 | 32768 | (seesPresence ? 256 : 0), // servers, who is in a voice channel, server messages, message text, who is online
+          token: token(), intents: 1 | 128 | 512 | 4096 | 32768 | (seesPresence ? 256 : 0), // servers, who is in a voice channel, server messages, private messages, message text, who is online
           properties: { os: process.platform, browser: 'bot', device: 'bot' },
           presence: ONLINE,
         })

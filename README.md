@@ -9,7 +9,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 1. Someone mentions the bot, or replies to it.
 2. The bot collects the last messages, images and voice messages of that channel.
 3. Claude reads what it needs from a **read-only copy** of your live code, then writes a short answer.
-4. If the owner has to decide something, the owner gets a private message with who, what and how.
+4. If the owner has to decide something, the owner gets a private message with who, what and how. The owner simply answers there ("approved", "not now", "ask them first"): the bot goes on in the conversation where it was asked and reports back. It reads private messages of the owner only.
 5. If an allowed teammate asks for a change, the bot reacts with a thumbs-up, builds it on a **new branch** and opens a **pull request**. When GitHub's tests are done it sends one message to that person and one to the owner. The owner reviews and merges. The bot never merges and never deploys.
 6. If something is left for that teammate to decide, the bot asks in the channel, notices the answer even without a mention, and updates the same pull request. When no answer comes, it reminds them once when they are online and once a day later.
 7. In channels you choose, it also reads messages nobody addressed to it, and steps in only when it can really help.
@@ -19,6 +19,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
 | `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
+| `decisions.mjs` | The owner's private notes and what was decided |
 | `call.mjs`, `live.mjs`, `turns.mjs`, `memory.mjs`, `meetings.mjs`, `sound.mjs` | Talking in a voice channel |
 | `call-prompt.md` | How it behaves in a call |
 | `work.mjs` | Remembers its open pull requests and questions |
