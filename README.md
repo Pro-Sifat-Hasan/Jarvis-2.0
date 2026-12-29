@@ -187,7 +187,11 @@ The bot can join a call and talk with you live. It needs a **Gemini** key from t
 2. Give the bot the **Connect** and **Speak** permissions in Discord.
 3. Join a voice channel yourself and write `@Jarvis join` in a text channel. Say its name and ask something.
 
-It speaks only when somebody says its name, or when the person who called it goes on talking to it: one call by name is enough for a conversation. A quick check decides for every sentence whether it is meant for the bot or for a colleague. When you are alone with it, you need no name. It waits until nobody is talking, and stops when somebody talks over it; a short "hmm" does not stop it. For questions about your product it says that it is checking and looks in the code, which takes a little. In a call it can only talk: development is still requested in the chat.
+It speaks only when somebody says its name, or when the person who called it goes on talking to it: one call by name is enough for a conversation. A quick check decides for every sentence whether it is meant for the bot or for a colleague. When you are alone with it, you need no name. It waits until nobody is talking, and stops when somebody talks over it; a short "hmm" does not stop it. For questions about your product it says that it is checking and looks in the code, which takes a little. Ask it to be quiet and it only comes back when you say its name; tell it to leave and it leaves.
+
+**Development by voice.** With step 8 set up, the people in `builders.json` can also ask for a change in the call. It checks the code, says back what it will build, and starts only after the same person says yes. The result is a pull request like any other; it never merges or deploys from a call.
+
+**What it knows.** `knowledge.md` holds facts about your product. Put who is who in your team in `team.local.md` (it stays on your PC). Say "remember that ..." and it saves the fact in `learned.md` inside `dataDir`, for later calls and chats; only the owner and the people in `builders.json` can do that. Edit or delete lines there as you like.
 
 Only the owner can call it in. **Anybody can send it away** with `@Jarvis leave`. It also leaves when everybody is gone.
 
@@ -195,7 +199,7 @@ Only the owner can call it in. **Anybody can send it away** with `@Jarvis leave`
 
 **Remember past meetings (optional).** With `"keepMeetings": true` under `call`, it keeps the written notes and a short summary of every call, and answers questions like "what did we decide last week?" in a later call. It says so in the chat when it joins; ask your team first. Only somebody who was in a meeting can ask about it, and the owner about all of them. The notes are plain files in `meetings` inside `dataDir`, on your PC; delete a file and it is forgotten. After `keepDays` (180) they are deleted.
 
-Optional settings in `config.json`: `"call": { "voice": "Charon", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis" }`. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
+Optional settings in `config.json`: `"call": { "voice": "Charon", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis", "languages": ["bn-BD", "en-US"] }`. `languages` are the ones your team speaks. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
 
 ## Step 8: Development with pull requests (optional)
 

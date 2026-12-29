@@ -11,10 +11,10 @@ for (const s of ['Jaris duplicate period', 'Jarris', 'জেরিস, ডুপ
 for (const s of ['service ta bondho', 'সার্ভিস চার্জ কত', 'nervous lagche', 'জরিপ করবো', 'harvest']) test(`not its name: ${s}`, () => assert.equal(names.any(s), false))
 test('another bot name', () => assert.ok(nameFinder('Max').first('hi max')))
 
-function setup(judge = async () => true) {
+function setup(judge = async () => true, complete, why) {
   const c = { t: 1e6, talking: false }, did = [], judged = []
   const bot = { begin: () => did.push('begin'), feed: () => { if (did.at(-1) !== 'sound') did.push('sound') }, finish: () => did.push('finish'), cut: () => { c.talking = false; did.push('cut'); turns.spoke() }, talking: () => c.talking }
-  const turns = createTurns({ names, bot, now: () => c.t, judge: async (id, text, how) => { judged.push(text); return judge(text, how) } })
+  const turns = createTurns({ names, bot, complete, why, now: () => c.t, judge: async (id, text, how) => { judged.push(text); return judge(text, how) } })
   /** People talk for some time; at: { ms: text the ears recognise then }. */
   const talk = async (ids, ms, at = {}) => { for (let i = 0; i < ms; i += 20) { for (const id of ids) turns.hear(id, frame, true); if (at[i]) turns.text(ids[0], at[i], false); if (i % 100 === 0) turns.tick(); c.t += 20; await null } }
   const quiet = async ms => { for (let i = 0; i < ms; i += 100) { turns.tick(); c.t += 100; await new Promise(r => setImmediate(r)) } }
@@ -57,9 +57,21 @@ test('two people call it: one after the other', async () => {
   await x.talk(['b'], 1400, { 800: 'Jarvis, amaro' }); await x.quiet(1200); assert.deepEqual(x.did, [])
   x.c.talking = false; x.turns.spoke(); await x.quiet(200); assert.deepEqual(x.did, ['begin', 'sound', 'finish'])
 })
-test('alone with one person no name is needed', async () => { const x = setup(); x.turns.alone(true); await x.talk(['a'], 1000); await x.quiet(1000); assert.deepEqual(x.did, ['begin', 'sound', 'finish']) })
+test('alone with one person no name is needed', async () => { const x = setup(); x.turns.alone(true); await x.talk(['a'], 1000); await x.quiet(1700); assert.deepEqual(x.did, ['begin', 'sound', 'finish']) })
 test('the judge does not answer: the name decides', async () => { const x = setup(async () => { throw new Error('busy') }); await x.talk(['a'], 2000, { 1500: 'bolen to Jarvis' }); await x.quiet(1200); assert.equal(x.did.length, 3) })
 
 test('24 kHz mono becomes 48 kHz stereo', () => { const b = pcmForDiscord(Buffer.from(Int16Array.from([0, 100]).buffer)); assert.deepEqual([...new Int16Array(b.buffer, b.byteOffset, b.length / 2)], [0, 0, 50, 50, 100, 100, 100, 100]) })
 test('join puts pieces together', () => assert.deepEqual([...join([Int16Array.from([1, 2]), Int16Array.from([3])])], [1, 2, 3]))
 test('silence is not loud', () => { assert.equal(loud(new Int16Array(320).fill(50)), false); assert.ok(loud(frame)) })
+test('thinking in the middle of a sentence: it waits', async () => {
+  const x = setup(undefined, async (id, t) => /ki$/.test(t)); await x.talk(['a'], 2000, { 1000: 'Jarvis, duplicate period' }); await x.quiet(1800); assert.deepEqual(x.did, ['begin', 'sound'])
+  await x.talk(['a'], 1000, { 500: 'Jarvis, duplicate period ta ki' }); await x.quiet(1000); assert.deepEqual(x.did, ['begin', 'sound', 'finish'])
+})
+test('words that lead on are never the end, but it does not wait for ever', async () => { const x = setup(); await x.talk(['a'], 2000, { 1000: 'Jarvis, amader client মানে' }); await x.quiet(2000); assert.equal(x.did.includes('finish'), false); await x.quiet(900); assert.equal(x.did.at(-1), 'finish') })
+test('the check does not answer: a middle wait', async () => { const x = setup(undefined, () => new Promise(() => {})); await x.talk(['a'], 2000, { 1000: 'Jarvis, ki' }); await x.quiet(1200); assert.equal(x.did.includes('finish'), false); await x.quiet(600); assert.equal(x.did.at(-1), 'finish') })
+test('asked to be quiet: only the name brings it back', async () => {
+  const x = setup(async (t, how) => how.follows); x.turns.alone(true); await x.talk(['a'], 1000, { 500: 'Jarvis, chup thako' }); await x.quiet(1000); x.turns.hush(); await x.botTalks(500); await x.quiet(4000); x.did.length = 0
+  await x.talk(['a'], 1500, { 1000: 'ami bhabchi' }); await x.quiet(3000); assert.deepEqual(x.did, []); await x.talk(['a'], 1500, { 1000: 'Jarvis, bolen' }); await x.quiet(1000); assert.equal(x.did.at(-1), 'finish')
+})
+test('a very short call is not lost', async () => { const x = setup(); await x.talk(['a'], 100); await x.quiet(1200); x.turns.text('a', 'Jarvis?', true); assert.equal(x.did.at(-1), 'finish') })
+test('says why it did not answer', async () => { const said = [], x = setup(async () => false, undefined, (id, r) => said.push(r)); await x.talk(['a'], 2000, { 1000: 'kalke Jarvis er voice' }); await x.quiet(1200); x.turns.text('b', 'Jarvis?', true); assert.equal(said.length, 2) })

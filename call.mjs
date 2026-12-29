@@ -9,11 +9,24 @@ import { createMemory } from './memory.mjs'
 import { join as together, loud, pcmForDiscord, toSamples } from './sound.mjs'
 import { createTurns, nameFinder } from './turns.mjs'
 
-const RATE = 16_000, TICK = 100, MAX_LOOKUPS = 60
+const RATE = 16_000, TICK = 100, MAX_LOOKUPS = 60, ASLEEP = 90_000
+const TOOLS = [
+  ['look_up', 'Looks in the real code and the team notes, or thinks a harder question through: advice, risks, effort, a plan, comparing options. It knows what was said in this call. Takes 10 to 40 seconds. You MUST use it before you say anything about how the product works, what exists, what is live or planned, whether something is possible, risks, security or how long work takes, unless exactly that is in your facts.', 'The complete question in English, understandable on its own'],
+  ['ask_meeting', 'Reads the notes of this whole call: everything that was said, by whom and when. Use it when somebody asks what was said, decided, agreed or promised, what they missed, who does what, or wants a summary.', 'What they want to know about the call, in English, with the name of the person who asks'],
+  ['stay_quiet', 'Use it when somebody asks you to be quiet, to only listen, or says they are talking with each other now. After it you hear them again only when they say your name.'],
+  ['leave_call', 'Leaves the call. Use it only when somebody clearly tells you to leave or hang up.'],
+]
+const PAST = ['ask_past_meetings', 'Reads the notes of earlier calls, from before this one. Use it when somebody asks about a past meeting: last time, yesterday, last week, what was decided or promised then, or whether something was discussed before. Takes about 10 seconds.', 'What they want to know, in English, with the day or topic they mean and the name of the person who asks']
+const CHANGE = [
+  ['prepare_change', 'Use it when somebody asks you to build, fix or change something in the product, or to change a pull request of yours. It checks the code and the rules and prepares the work; it does not start yet. Takes 20 to 60 seconds.', 'Everything they want, complete, in English: what, where, and every detail they gave'],
+  ['start_change', 'Starts the prepared change. Use it only after you said back what will be built and the same person then clearly said yes.'],
+]
+const REMEMBER = ['remember', 'Saves one fact for all later calls and chats. This is the ONLY way you can remember anything after this call: when somebody says "remember", "mone rakhen" or "note this", you MUST call it before you answer; saying yes without it is a lie. Use it only when somebody asks you to remember something, or tells you that a fact of yours is wrong. Never for passwords, private matters or gossip.', 'The fact in one plain English sentence, with names']
 
-/** gateway(op, data) sends to Discord and says whether it could; lookUp(question, said) and recall(question, said) -> text; judge({ who, people, said, last, heard, named, follows }) -> whether heard is meant for the bot.
+/** gateway(op, data) sends to Discord and says whether it could; lookUp(question, said) and recall(question, said) -> text; judge({ who, people, said, last, heard, named, follows }) -> whether heard is meant for the bot;
+ * complete(text) -> whether the sentence is finished; changes: { may(person), prepare(...), start(...) } and remember(name, fact) -> text.
  * meetings: past calls, or null; recallPast(question, notes) and sumUp(notes) -> text. */
-export function createCalls({ config, key, gateway, lookUp, recall, recallPast, sumUp, meetings = null, judge, log, facts, tell, load = () => import('@discordjs/voice') }) {
+export function createCalls({ config, key, gateway, lookUp, recall, recallPast, sumUp, meetings = null, judge, complete, changes, remember, log, facts, tell, load = () => import('@discordjs/voice') }) {
   const set = { idleMinutes: 30, minutesPerDay: 180, ...config.call }
   const where = new Map() // person -> { guild, channel }, for everybody in a voice channel
   let me = null, call = null, joining = false, adapter = null, day = '', used = 0
@@ -52,7 +65,7 @@ export function createCalls({ config, key, gateway, lookUp, recall, recallPast, 
       const memory = createMemory({ nameOf })
       const voices = { last: 0 } // when somebody was last heard talking
       let spoken = '', lastSaid = '', lookups = 0
-      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0, deaf: 0, asker: null }
+      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0, deaf: 0, asker: null, turns: 0, guild }
       const record = { id: c.started, started: c.started, channel: channelName || 'call', people: {}, notes: '', summary: '' }
       // Now and then, so a restart loses at most half a minute.
       const keep = () => { if (!meetings || !memory.any()) return; record.ended = Date.now(); record.notes = memory.text(); try { meetings.save(record) } catch (e) { log('call: could not save the notes:', e.message) } }
@@ -60,10 +73,12 @@ export function createCalls({ config, key, gateway, lookUp, recall, recallPast, 
       const say = speaker(voice, voices, () => turns.spoke())
       const turns = createTurns({
         names: nameFinder(config.botName, set.names),
+        complete: (id, text) => complete(text),
+        why: (id, reason) => log(`call: ${nameOf(id)}: ${reason}`),
         judge: (id, heard, how) => judge({ ...how, who: nameOf(id), people: people(c.channel).map(nameOf), said: memory.last(10, id), last: lastSaid, heard }),
         bot: {
           begin(id) {
-            c.addressed = Date.now(); c.asker = id; say.fresh()
+            c.addressed = Date.now(); c.asker = id; c.turns++; say.fresh()
             // It reads what was said since its last turn, so it can answer with the discussion in mind.
             const news = memory.news(id).slice(-8000)
             live.note(`[${news ? `Said in the call since your last turn, for you to know:\n${news}\n` : ''}Now ${nameOf(id)} talks to you.]`)
@@ -74,18 +89,29 @@ export function createCalls({ config, key, gateway, lookUp, recall, recallPast, 
       })
       const system = readFileSync(path(import.meta.dirname, 'call-prompt.md'), 'utf8').replaceAll('{BOT}', config.botName).replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about) + facts();
       live = await startLive({
-        key: key(), model: set.model, voice: set.voice, past: Boolean(meetings), system, log,
+        key: key(), model: set.model, voice: set.voice, tools: [...TOOLS, ...(meetings ? [PAST] : []), ...(changes ? CHANGE : []), ...(remember ? [REMEMBER] : [])], system, log,
         on: {
           audio: say.sound,
           said(t) { spoken += t },
-          done() { if (say.done() && spoken) { memory.said(spoken); lastSaid = spoken } spoken = ''; turns.done() },
+          done() {
+            if (say.done()) { if (spoken) { memory.said(spoken); lastSaid = spoken } } else if (!c.tools) log(`call: ${c.asker ? nameOf(c.asker) : 'nobody'}: my turn, but I said nothing`)
+            spoken = ''; c.tools = 0; turns.done()
+          },
           async tool(name, q) {
+            c.tools = (c.tools || 0) + 1
+            if (name === 'stay_quiet') { turns.hush(); log('call: asked to be quiet'); return 'Done. Say at most one or two words, then nothing.' }
+            if (name === 'leave_call') { c.leaving = Date.now(); return 'You leave in a moment. Say goodbye in a few words.' }
             if (++lookups > MAX_LOOKUPS) return 'You have looked up enough in this call. Ask them to write the question in the chat.'
             const t = Date.now(), asker = c.asker
             if (name === 'ask_past_meetings') {
               const notes = meetings?.about(asker, { owner: asker === config.ownerId, except: record.id })
               if (!notes) return `There are no notes of an earlier call that ${nameOf(asker)} was in. Tell them so. Calls they were not in are not for them.`
               try { return await recallPast(q, notes) } finally { log('call: ask_past_meetings took', `${((Date.now() - t) / 1000).toFixed(0)}s`) }
+            }
+            if (name === 'remember') return remember(asker, nameOf(asker), q)
+            if (name === 'prepare_change' || name === 'start_change') {
+              if (!changes.may(asker)) return `${nameOf(asker)} may not request changes. Say kindly that ${config.ownerName} decides that.`
+              try { return await (name === 'start_change' ? changes.start({ person: asker, call: c }) : changes.prepare({ person: asker, name: nameOf(asker), request: q, said: memory.text(), call: c })) } finally { log(`call: ${name} took`, `${((Date.now() - t) / 1000).toFixed(0)}s`) }
             }
             try { return await (name === 'ask_meeting' ? recall : lookUp)(q, memory.text()) } finally { log(`call: ${name} took`, `${((Date.now() - t) / 1000).toFixed(0)}s`) }
           },
@@ -107,19 +133,22 @@ export function createCalls({ config, key, gateway, lookUp, recall, recallPast, 
       const words = [config.botName, ...(config.voiceHint || '').split(',').map(w => w.trim())].filter(Boolean)
       function listenTo(id) {
         if (ears.has(id)) return
-        const e = { queue: [], voiced: 0, sent: Date.now(), ear: null, closed: false }
-        ears.set(id, e)
+        const e = { queue: [], voiced: Date.now(), ear: null, opening: false, closed: false }
+        ears.set(id, e); wake(id, e)
+      }
+      function wake(id, e) {
+        e.opening = true
         const lost = why => {
           if (e.closed) return
           forget(id); log('call: could not listen to somebody:', String(why).slice(0, 150))
           if (++c.deaf > 8) gone(why) // roll() tries again
         }
-        startEar({ key: key(), model: set.earModel, log, words: [...words, ...people(c.channel).map(nameOf)], on: {
+        startEar({ key: key(), model: set.earModel, languages: set.languages, log, words: [...words, ...people(c.channel).map(nameOf)], on: {
           text(t, final) { if (e.closed) return; c.deaf = 0; memory.heard(id, t, final); turns.text(id, t, final) },
           closed: lost,
-        } }).then(ear => { if (e.closed) ear.close(); else e.ear = ear }, x => lost(x.message))
+        } }).then(ear => { e.opening = false; if (e.closed) ear.close(); else e.ear = ear }, x => lost(x.message))
       }
-      function forget(id) { const e = ears.get(id); if (!e) return; e.closed = true; ears.delete(id); e.ear?.close(); turns.left(id) }
+      function forget(id) { const e = ears.get(id); if (!e) return; e.closed = true; ears.delete(id); e.ear?.close(); memory.close(id); turns.left(id) }
       const streams = new Map()
       connection.receiver.speaking.on('start', id => {
         if (id === me.id || where.get(id)?.bot || streams.has(id)) return
@@ -155,13 +184,17 @@ export function createCalls({ config, key, gateway, lookUp, recall, recallPast, 
       const quiet = new Int16Array(RATE * TICK / 1000)
       const listen = setInterval(() => {
         const now = Date.now()
-        for (const e of ears.values()) {
+        for (const [id, e] of ears) {
+          // The service hangs up on long silence, so these ears sleep; the first sound wakes them and nothing is lost.
+          if (e.ear && now - e.voiced > ASLEEP) { e.ear.close(); e.ear = null; memory.close(id) }
+          if (!e.ear && !e.opening) { if (now - e.voiced < 1000) wake(id, e); else e.queue.splice(0, Math.max(0, e.queue.length - 50)) }
           if (!e.ear) continue
           // After the last word a little silence, so the end is noticed; then only enough to keep the line open.
-          const pcm = e.queue.length ? together(e.queue.splice(0)) : now - e.voiced < 2000 || now - e.sent > 45_000 ? quiet : null
-          if (pcm) { e.ear.hear(pcm); e.sent = now }
+          const pcm = e.queue.length ? together(e.queue.splice(0)) : now - e.voiced < 2000 || now - (e.sent || 0) > 45_000 ? quiet : null
+          if (pcm) { if (e.ear.hear(pcm)) e.sent = now; else if (pcm !== quiet) e.queue.unshift(pcm) } // renewing: say it again in a moment
         }
         turns.tick()
+        if (c.leaving && ((now - c.leaving > 3000 && !say.talking()) || now - c.leaving > 12_000)) stop()
       }, TICK)
       const watch = setInterval(() => {
         roll()

@@ -13,7 +13,7 @@ export function pcmForDiscord(b) {
 }
 
 /** Somebody is talking, not only breathing or a fan. */
-export const loud = x => { let e = 0; for (const v of x) e += v * v; return e / x.length > 400 * 400 }
+export const loud = x => { let e = 0; for (const v of x) e += v * v; return e / x.length > 200 * 200 }
 
 /** Many small pieces as one. */
 export function join(parts) {

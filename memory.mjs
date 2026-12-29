@@ -13,6 +13,8 @@ export function createMemory({ nameOf, now = Date.now }) {
       const s = saying.get(id) || { at: now() }
       if (final) { saying.delete(id); add(s.at, nameOf(id), text) } else if (alive) saying.set(id, { ...s, text })
     },
+    /** Their ears are closed: what was heard so far is kept. */
+    close(id) { const s = saying.get(id); if (!s) return; saying.delete(id); add(s.at, nameOf(id), s.text || '') },
     said: text => add(now(), 'You', text),
     event: text => add(now(), '', text),
     /** What is new since the last time, without the bot's own words and what this person is saying now. */
