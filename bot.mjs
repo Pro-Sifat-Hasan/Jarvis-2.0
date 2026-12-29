@@ -23,6 +23,7 @@ import { writeFileSync } from 'node:fs'
 import { build, canMerge, ciResult, current, devReady, enqueueBuild, interrupted, mergePr, prState } from './dev.mjs'
 import { config, DATA, local } from './config.mjs'
 import { idAt, isDone, markDone, readUpTo, setReadUpTo, unanswered } from './inbox.mjs'
+import { withMentions } from './mentions.mjs'
 import { takeShots } from './shots.mjs'
 import { find, inChannel, overdue, remember, untold, waitingFor } from './work.mjs'
 
@@ -305,7 +306,7 @@ const nameOf = m => m.member?.nick || m.author.global_name || m.author.username
 function plain(m, me) {
   let t = m.content || ''
   for (const u of m.mentions || []) t = t.replaceAll(`<@${u.id}>`, '@' + (u.global_name || u.username)).replaceAll(`<@!${u.id}>`, '@' + (u.global_name || u.username))
-  t = t.replace(/<@&(\d+)>/g, (_, r) => (me.roles.has(r) ? '@' + config.botName : '@role'))
+  t = t.replace(/<@&(\d+)>/g, (_, r) => (me.roles.has(r) ? '@' + config.botName : '@' + (me.roleNames?.get(r) || 'role')))
   for (const e of m.embeds || []) t += ` [card: ${[e.title, e.description].filter(Boolean).join(' - ').slice(0, 400)}]`
   t = t.trim().slice(0, 2000)
   for (const a of m.attachments || []) {
@@ -437,6 +438,20 @@ async function channelName(id) {
   return channels.get(id)
 }
 
+// Everybody on the server the bot can tag, renewed every ten minutes.
+const members = new Map()
+async function peopleIn(channel, me) {
+  try {
+    const { guild_id: g } = await api('GET', `/channels/${channel}`)
+    if (!g) return []
+    if (!(Date.now() - members.get(g)?.at < 10 * 60_000)) {
+      const list = await api('GET', `/guilds/${g}/members?limit=1000`)
+      members.set(g, { at: Date.now(), people: list.filter(x => x.user.id !== me.id).map(x => ({ id: x.user.id, names: [...new Set([x.nick, x.user.global_name, x.user.username].filter(Boolean))] })) })
+    }
+    return members.get(g).people
+  } catch (e) { log('cannot read the members:', e.message); return [] } // needs the Server Members Intent
+}
+
 const handled = new Set()   // messages already covered by a reply
 const talking = new Map()   // "channel:person" -> when the bot last answered them
 
@@ -475,19 +490,22 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
   const spoken = all.slice(0, a).filter(x => x.attachments?.some(isVoice)).slice(-2)
   const near = all.slice(Math.max(0, a - 6), a).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse(), began = Date.now()
   // Everything the answer needs, fetched side by side.
-  const [, view, place, open, pics] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(m.channel_id), imagesOf([...said, ...replied, ...near])])
+  const [, view, place, open, pics, listed] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(m.channel_id), imagesOf([...said, ...replied, ...near]), peopleIn(m.channel_id, me)])
+  // Without the member list, at least the people in this conversation can be tagged.
+  const talkers = all.flatMap(x => [x.author, ...(x.mentions || [])]).filter(u => u.id !== me.id && !listed.some(p => p.id === u.id))
+  const people = [...listed, ...[...new Map(talkers.map(u => [u.id, u])).values()].map(u => ({ id: u.id, names: [u.global_name, u.username].filter(Boolean) }))]
   const line = x => ({
     from: x.author.id === me.id ? `${config.botName} (you)` : nameOf(x), time: x.timestamp, text: plain(x, me),
     ...(x.referenced_message && { replying_to: { from: x.referenced_message.author.id === me.id ? `${config.botName} (you)` : nameOf(x.referenced_message), text: plain(x.referenced_message, me).slice(0, 1500) } }),
   })
   let facts = ''; try { facts = readFileSync(join(HERE, 'knowledge.md'), 'utf8').slice(0, 8000) } catch {}
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
-  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), can_merge: canMerge() && m.author.id === OWNER, open_work: open, tagged, earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
+  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), can_merge: canMerge() && m.author.id === OWNER, open_work: open, tagged, can_tag: people.slice(0, 100).map(p => p.names[0]), earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
 
     const ready = Date.now()
     let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view) })
     log('thought', m.id, `${((Date.now() - ready) / 1000).toFixed(0)}s, prepared in ${((ready - began) / 1000).toFixed(1)}s`)
-    if (dry) return { content: text }
+    if (dry) return { content: withMentions(text, people).text }
     for (const x of said) handled.add(x.id)
     markDone(said.map(x => x.id))
     while (handled.size > 1000) handled.delete(handled.values().next().value)
@@ -532,11 +550,13 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     text = text.replace(/\[\[(BUILD|UPDATE|OWNER)\b[\s\S]*?\]\]/g, '').replace(/\[\[[^\]]*\]\]/gu, '').trim().slice(0, 1900)
     if (!text && !job && !mayDecide(target)) return
     text = await oneScript(text)
+    const tags = withMentions(text, people)
+    text = tags.text
     if (wantsOwner) text += `\n<@${OWNER}>`
     if (job || mayDecide(target)) await api('PUT', `/channels/${m.channel_id}/messages/${last.id}/reactions/${encodeURIComponent('👍')}/@me`).catch(() => {})
     const sent = job || mayDecide(target) ? last : await post(m.channel_id, {
       content: text, message_reference: { message_id: last.id, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], users: wantsOwner ? [OWNER] : [], replied_user: true },
+      allowed_mentions: { parse: [], users: [...new Set([...tags.users, ...(wantsOwner ? [OWNER] : [])])], replied_user: true },
     })
     talking.set(talk, Date.now())
     if (mayDecide(target)) {
@@ -685,9 +705,9 @@ function catchUp(me) {
 
 async function whoAmI() {
   const u = await api('GET', '/users/@me')
-  const roles = new Set()
-  for (const g of await api('GET', '/users/@me/guilds')) for (const r of await api('GET', `/guilds/${g.id}/roles`)) if (r.tags?.bot_id === u.id) roles.add(r.id)
-  return { id: u.id, roles }
+  const roles = new Set(), roleNames = new Map()
+  for (const g of await api('GET', '/users/@me/guilds')) for (const r of await api('GET', `/guilds/${g.id}/roles`)) { roleNames.set(r.id, r.name); if (r.tags?.bot_id === u.id) roles.add(r.id) }
+  return { id: u.id, roles, roleNames }
 }
 
 const ONLINE = { status: 'online', afk: false, since: null, activities: [{ name: 'Custom Status', type: 4, state: 'Mention me to talk' }] }
