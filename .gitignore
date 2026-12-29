@@ -1,0 +1,8 @@
+token.txt
+config.json
+builders.json
+knowledge.md
+holds.md
+bot.log
+data/
+node_modules/

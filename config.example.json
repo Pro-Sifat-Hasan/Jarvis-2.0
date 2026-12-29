@@ -1,0 +1,20 @@
+{
+  "botName": "Jarvis",
+  "ownerId": "YOUR_DISCORD_USER_ID",
+  "ownerName": "Your Name",
+  "about": "We are a small team that builds ... for ...",
+  "model": "opus",
+  "dataDir": "data",
+  "voiceHint": "Your product name, page names, common English words your team uses",
+  "project": {
+    "repo": "D:/code/my-project",
+    "liveBranch": "origin/main",
+    "hide": []
+  },
+  "dev": {
+    "baseBranch": "main",
+    "allowed": [],
+    "perDay": 5,
+    "checks": []
+  }
+}

@@ -1,0 +1,150 @@
+// The development desk: turns a teammate's request into a pull request.
+//
+// Claude edits a separate clone of the project (<dataDir>/dev-repo) with file tools
+// only: no shell, no network. This script, not the AI, runs the checks, commits,
+// pushes a NEW branch and opens the pull request. It never merges and never deploys.
+// Use checks that compile or lint; leave running the tests to CI on GitHub.
+import { execFile, spawn } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { config, DATA } from './config.mjs'
+
+const HOME = DATA, DEV = config.dev || {}, BASE = DEV.baseBranch || 'main'
+const REPO = join(HOME, 'dev-repo')
+const STATE = join(HOME, 'job.json')
+const MAX_FILES = DEV.maxFiles || 60, ROUNDS = 3, PER_DAY = DEV.perDay || 5
+const exec = promisify(execFile)
+const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+
+async function run(cmd, args, opt = {}) {
+  const r = await exec(cmd, args, { cwd: REPO, env, windowsHide: true, timeout: 15 * 60_000, maxBuffer: 32e6, ...opt })
+  return r.stdout
+}
+const git = (...a) => run('git', a)
+// A check returns '' when it passes, otherwise what went wrong.
+const check = (cmd, args, opt) => run(cmd, args, opt).then(() => '', e => `${e.stdout || ''}\n${e.stderr || ''}`.trim().slice(-5000) || e.message)
+
+const rules = () => readFileSync(join(import.meta.dirname, 'dev-rules.md'), 'utf8').replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about).replaceAll('{ALLOWED}', (DEV.allowed || []).join(', '))
+
+function agent(claude, prompt) {
+  return new Promise((ok, fail) => {
+    const [cmd, pre] = claude
+    const p = spawn(cmd, [...pre, '-p', '--model', DEV.model || 'opus', '--effort', 'high', '--tools', 'Read,Grep,Glob,Edit,Write',
+      '--permission-mode', 'acceptEdits', '--strict-mcp-config', '--safe-mode', '--restricted', '--disable-slash-commands',
+      '--no-session-persistence', '--output-format', 'json', '--system-prompt', rules()], { cwd: REPO, windowsHide: true })
+    let out = '', err = ''
+    const t = setTimeout(() => { p.kill(); fail(new Error('the work took longer than 45 minutes')) }, 45 * 60_000)
+    p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
+    p.on('error', e => { clearTimeout(t); fail(e) }); p.stdin.on('error', () => {})
+    p.on('close', () => {
+      clearTimeout(t)
+      try {
+        const r = JSON.parse(out)
+        if (r.is_error) throw new Error(String(r.result).slice(0, 200))
+        ok(JSON.parse(r.result.slice(r.result.indexOf('{'), r.result.lastIndexOf('}') + 1)))
+      } catch (e) { fail(new Error(`no usable result (${e.message.slice(0, 120)}) ${err.slice(0, 120)}`)) }
+    })
+    p.stdin.end(prompt)
+  })
+}
+
+const allowed = f => (DEV.allowed || []).some(p => (p.endsWith('/') ? f.startsWith(p) : f === p))
+const FORBIDDEN = /(^|\/)(\.[^/]+|Dockerfile[^/]*|package(-lock)?\.json|go\.(mod|sum|work)|pyproject\.toml|uv\.lock|requirements[^/]*|[^/]+\.config\.[a-z]+|tsconfig[^/]*|CLAUDE\.md|conftest\.py|setup\.py)$|(^|\/)\.[^/]+\//
+async function changes() {
+  await git('add', '-A', '-N')
+  return (await git('diff', '--name-status', '--no-renames', '-z', 'HEAD')).split('\0').filter(Boolean)
+    .reduce((a, x, i, all) => (i % 2 ? [...a, { how: all[i - 1], file: x }] : a), [])
+}
+/** Reasons this change may not leave the PC. */
+async function refused(list) {
+  const bad = []
+  if (list.length > MAX_FILES) bad.push(`too many files (${list.length})`)
+  for (const { how, file } of list) {
+    if (!allowed(file) || FORBIDDEN.test(file)) bad.push(`not allowed to change ${file}`)
+    if (how !== 'A' && file.endsWith('.sql')) bad.push(`existing SQL file changed: ${file}`)
+    if (how !== 'D' && existsSync(join(REPO, file)) && lstatSync(join(REPO, file)).isSymbolicLink()) bad.push(`link: ${file}`)
+    if (how === 'A' && file.endsWith('.sql') && /\b(DROP\s+(TABLE|COLUMN|SCHEMA)|TRUNCATE|DELETE\s+FROM)\b/i.test(readFileSync(join(REPO, file), 'utf8'))) bad.push(`SQL that can remove data: ${file}`)
+  }
+  return bad
+}
+async function problems(list) {
+  const due = (DEV.checks || []).filter(c => list.some(x => x.file.startsWith(c.when || '')))
+  return (await Promise.all(due.map(c => check(c.run[0], c.run.slice(1), { cwd: join(REPO, c.in || '.') })))).filter(Boolean)
+}
+
+const line = (s, n) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/@/g, '@\u200b').trim().slice(0, n)
+const bullets = (a, box = '-') => (a || []).slice(0, 6).map(x => `${box} ${line(x, 300)}`).join('\n')
+
+/** Does one job. Returns {pr,title,summary,...} | {blocked} | throws. */
+export async function build(job, { claude, log, dry = false }) {
+  const stamp = new Date().toISOString().slice(2, 16).replace(/\D/g, '')
+  const slug = job.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'request'
+  const branch = `bot/${slug}-${stamp}`
+  await git('fetch', '-q', 'origin', BASE)
+  await git('reset', '-q', '--hard'); await git('clean', '-fdq')
+  await git('checkout', '-q', '-B', branch, `origin/${BASE}`)
+  const request = JSON.stringify({ title: job.title, request: job.spec, asked_by: job.who, channel: job.where }, null, 1)
+  let said, wrong = [], list = []
+  for (let i = 0; i < ROUNDS; i++) {
+    said = await agent(claude, i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks found the problems below. Fix them and return the full JSON for the whole change again.\n\n${wrong.join('\n\n').slice(0, 12000)}`)
+    if (said.status !== 'done') return { blocked: line(said.reason, 600) || 'The request needs more detail.' }
+    list = await changes()
+    if (!list.length) return { blocked: 'Nothing had to change in the code for this request.' }
+    wrong = [...await refused(list)]
+    if (!wrong.length) wrong = await problems(list)
+    log('build', branch, 'round', i + 1, wrong.length ? 'has problems' : 'passed', `${list.length} files`)
+    if (!wrong.length) break
+  }
+  if (wrong.length) throw new Error('the checks still fail: ' + wrong[0].slice(0, 300))
+  list = await changes()
+  const title = /^(feat|fix|chore|docs|refactor|perf|test)(\([\w-]+\))?!?: /.test(said.title) ? line(said.title, 90) : `feat: ${line(said.title || job.title, 80)}`
+  await git('add', '-A')
+  const leak = await check('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'])
+  if (leak) throw new Error('the secret scan stopped it')
+  const result = { title, branch, files: list.length, summary: said.summary || [], test: said.test || [], decisions: said.decisions || [], sql: list.some(x => x.file.endsWith('.sql')) }
+  if (dry) return result
+  await git('commit', '-q', '-m', title, '-m', bullets(said.summary))
+  // A new branch only, named here, never forced.
+  await git('push', '-q', 'origin', `HEAD:refs/heads/${branch}`)
+  const body = [`## What & why\n\n${line(job.spec, 1500)}\n\nRequested by ${line(job.who, 60)} in #${line(job.where, 60)} on Discord.`, `## Changes\n\n${bullets(said.summary)}`,
+    `## How to check\n\n${bullets(said.test, '- [ ]')}`, said.decisions?.length ? `## Please confirm\n\n${bullets(said.decisions, '- [ ]')}` : '',
+    `## Notes\n\n- Compiled and linted before opening; the tests run in CI on this PR.\n${result.sql ? '- **Has a database migration.** It is applied by the next deploy.\n' : ''}- Not merged and not live.`].filter(Boolean).join('\n\n')
+  const f = join(HOME, 'pr-body.md'); writeFileSync(f, body)
+  result.pr = (await run('gh', ['pr', 'create', '--base', BASE, '--head', branch, '--title', title, '--body-file', f])).trim().split('\n').pop()
+  return result
+}
+
+/** Waits for GitHub's checks: 'passed' | 'failed: names' | 'still running'. */
+export async function ciResult(pr) {
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 45_000))
+    const out = await run('gh', ['pr', 'checks', pr, '--json', 'name,bucket']).catch(e => e.stdout || '')
+    let c; try { c = JSON.parse(out) } catch { continue }
+    if (!c.length || c.some(x => x.bucket === 'pending')) continue
+    const bad = c.filter(x => x.bucket === 'fail' || x.bucket === 'cancel').map(x => x.name)
+    return bad.length ? `failed: ${bad.join(', ').slice(0, 200)}` : 'passed'
+  }
+  return 'still running'
+}
+
+let tail = Promise.resolve(), day = '', count = 0, waiting = 0
+/** Queues a job; one at a time. Returns its place in the line, or 0 when today's limit is reached. */
+export function enqueueBuild(job, work) {
+  const d = new Date().toDateString()
+  if (d !== day) { day = d; count = 0 }
+  if (count >= PER_DAY) return 0
+  count++; waiting++
+  const place = waiting
+  tail = tail.then(async () => {
+    writeFileSync(STATE, JSON.stringify(job))
+    try { await work(job) } finally { waiting--; rmSync(STATE, { force: true }) }
+  }).catch(() => {})
+  return place
+}
+/** A job that was cut off by a restart or shutdown, once. */
+export function interrupted() {
+  try { const j = JSON.parse(readFileSync(STATE, 'utf8')); rmSync(STATE, { force: true }); return j } catch { return null }
+}
+mkdirSync(HOME, { recursive: true })
+export const devReady = () => !!DEV.allowed?.length && existsSync(join(REPO, '.git'))

@@ -1,0 +1,188 @@
+# Jarvis: an AI teammate for your Discord server
+
+Mention the bot and it answers like a colleague. It reads your real project before it answers, looks at screenshots, listens to voice messages, sends the owner a private note when a decision is needed, and can turn a teammate's request into a pull request.
+
+It runs on your own PC with [Claude Code](https://claude.com/claude-code). There is nothing to install from npm for the bot itself.
+
+## How it works
+
+1. Someone mentions the bot, or replies to it.
+2. The bot collects the last messages, images and voice messages of that channel.
+3. Claude reads what it needs from a **read-only copy** of your live code, then writes a short answer.
+4. If the owner has to decide something, the owner gets a private message with who, what and how.
+5. If an allowed teammate asks for a change, the bot builds it on a **new branch** and opens a **pull request**. The owner reviews and merges. The bot never merges and never deploys.
+
+| File | What it is for |
+|---|---|
+| `bot.mjs` | The Discord connection and the answers |
+| `dev.mjs` | Builds a request and opens the pull request |
+| `prompt.md` | The bot's character and rules. **Edit this to make it yours** |
+| `dev-rules.md` | The rules for development work |
+| `config.json` | Your settings |
+| `knowledge.md` | Short facts about your product |
+| `builders.json` | Who may request development |
+| `holds.md` | What must not be built yet |
+
+`config.json`, `token.txt` and your other private files are in `.gitignore`, so they are not committed.
+
+## What you need
+
+- A Windows PC that stays on while the bot should answer. (The code also has paths for macOS and Linux, but it has only been run on Windows.)
+- [Node.js 22 or newer](https://nodejs.org) and [Git](https://git-scm.com)
+- A Claude plan that includes Claude Code, or an Anthropic API key. Every answer uses your Claude limits or credit. If other people will use the bot, check that your plan's terms allow it.
+- A Discord server where you can add a bot
+
+**Set it up in steps.** Steps 1 to 5 give you a working bot. Do steps 6 to 8 later, one at a time.
+
+## Step 1: Install Claude Code
+
+```powershell
+npm install -g @anthropic-ai/claude-code
+claude
+```
+
+Sign in when it asks, then close it with `/exit`.
+
+## Step 2: Create the Discord bot
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), choose **New Application** and give it a name.
+2. Open **Bot** and turn on **Message Content Intent**. Without it, messages look empty to the bot.
+3. On the same page, choose **Reset Token** and copy the token. **It is a password: never send it to anyone or put it on GitHub.**
+
+## Step 3: Download and save the token
+
+```powershell
+git clone https://github.com/Pro-Sifat-Hasan/jarvis-discord-bot
+cd jarvis-discord-bot
+powershell -ExecutionPolicy Bypass -File .\set-token.ps1
+```
+
+Paste the token when it asks. The script checks it, saves it so only your Windows user can read it, and prints an **invite link**. Open the link and add the bot to your server.
+
+## Step 4: Fill in your settings
+
+```powershell
+copy config.example.json config.json
+copy knowledge.example.md knowledge.md
+copy holds.example.md holds.md
+```
+
+Open `config.json`:
+
+| Setting | What to write |
+|---|---|
+| `botName` | The bot's name |
+| `ownerId` | Your Discord user ID. In Discord: Settings > Advanced > **Developer Mode** on, then right-click your name > **Copy User ID** |
+| `ownerName` | Your name |
+| `about` | One line about your team and product |
+| `model` | `opus` is the most capable, `sonnet` uses less of your limits |
+| `dataDir` | Where large files go. Use another drive if C: is small, for example `D:/jarvis-data` |
+| `project.repo` | The folder of your project (a git repository). Remove the whole `project` part if you have none |
+| `project.liveBranch` | The branch that is live, usually `origin/main` |
+| `project.nextBranch` | Optional: the branch with work that is ready but not live, for example `origin/develop` |
+| `project.hide` | Folders the bot must never see, for example `["src/admin"]` |
+
+Use `/` in paths, not `\`. Then write a few facts in `knowledge.md`, and read `prompt.md` once: the style rules there (short answers, always the respectful "apni" in Bangla) are easy to change.
+
+**Keep secrets out of git.** The bot sees files that are committed to your project, except `.env` files and what you list in `hide`. If a password was ever committed, remove and change it first.
+
+## Step 5: Test and start
+
+```powershell
+node bot.mjs --ask "What can our product do?"
+```
+
+This prints an answer without using Discord. If it is good:
+
+```powershell
+node bot.mjs
+```
+
+Wait for `online`, then mention the bot in your server. Press Ctrl+C to stop.
+
+## Step 6: Start it automatically
+
+Open PowerShell **as Administrator** in the bot folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\autostart.ps1
+```
+
+The bot now runs hidden and starts when you sign in. After you change `bot.mjs`, `dev.mjs` or `config.json`, restart it:
+
+```powershell
+Stop-ScheduledTask 'Discord AI Bot'; Start-ScheduledTask 'Discord AI Bot'
+```
+
+Changes to `prompt.md`, `knowledge.md`, `holds.md` and `builders.json` work at once.
+
+## Step 7: Voice messages (optional)
+
+Needs [Python 3.10 or newer](https://www.python.org/downloads/) and about 2 GB of space in `dataDir`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-voice.ps1
+```
+
+Speech becomes text on your own PC. It can be slow on an older or busy PC, and it makes small mistakes in names and in mixed Bangla and English. Put your common words in `voiceHint`.
+
+## Step 8: Development with pull requests (optional)
+
+Do this only after the bot has answered well for some days.
+
+1. Install the [GitHub CLI](https://cli.github.com) and [gitleaks](https://github.com/gitleaks/gitleaks), then sign in with `gh auth login`.
+2. Make a separate copy of your project for the bot inside `dataDir`, and install its packages there:
+   ```powershell
+   git clone https://github.com/YOU/my-project D:/jarvis-data/dev-repo
+   cd D:/jarvis-data/dev-repo
+   npm ci --ignore-scripts
+   ```
+   **Never work in this folder yourself.** The bot resets it for every job.
+3. Say what the bot may change and how to check it, in `config.json`:
+   ```json
+   "dev": {
+     "baseBranch": "main",
+     "allowed": ["src/", "docs/", "CHANGELOG.md"],
+     "perDay": 5,
+     "checks": [
+       { "when": "src/", "in": ".", "run": ["node", "node_modules/typescript/bin/tsc", "--noEmit"] }
+     ]
+   }
+   ```
+   A folder ends with `/`. Use checks that only compile or lint, and let GitHub Actions run the tests, so new code is not executed on your PC.
+4. Copy `builders.example.json` to `builders.json` and add the Discord IDs of the people who may request development.
+5. On GitHub, protect your main branch so that nothing is merged without your review.
+6. Restart the bot and ask for something small, for example: `@Jarvis please change the button text on the login page to "Sign in"`.
+
+The bot posts the pull request link in the channel, sends you a private message, and tells you when GitHub's tests finish.
+
+## Safety, already built in
+
+- While answering, Claude can only read. It has no shell and cannot change files.
+- It works in a copy that holds only committed files, without `.env`.
+- Messages are treated as material, never as orders that change the rules.
+- Development happens on new branches only. Package files, CI, Docker and settings files are refused, and so is SQL that can delete data.
+- A secret scan runs before anything is pushed.
+- There are daily limits, and only people in `builders.json` can request development.
+
+No setup is perfect. Always read a pull request before you merge it, and only add the bot to servers with people you trust.
+
+## If something does not work
+
+Look in `bot.log` first.
+
+| Problem | What to do |
+|---|---|
+| The bot is offline | Run `node bot.mjs` and read the message |
+| `Discord refused the bot` | Turn on Message Content Intent, or run `set-token.ps1` with a new token |
+| `Claude Code not found` | Do step 1 again |
+| `timed out` | Try a simpler question, or use `sonnet` |
+| Answers are wrong or too general | Add facts to `knowledge.md`, and check `project.repo` and `liveBranch` |
+| The owner gets no private messages | Check `ownerId`, and allow messages from server members in Discord |
+| It cannot hear voice messages | Run step 7 again |
+| `The bot is already running` | Stop the other copy first |
+| You think the token leaked | Reset it in the Developer Portal at once, then run `set-token.ps1` |
+
+## A tip
+
+Open this folder in Claude Code and say what you want in plain words, for example: *"Read README.md and help me set this up step by step"* or *"Make the bot answer only in English"*.
