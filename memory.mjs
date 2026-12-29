@@ -1,5 +1,6 @@
 // What was said in this call, by whom. Every person has their own ears (live.mjs), so names are right
 // also when people talk at the same time. It lives only in memory: clear() forgets everything.
+// meetings.mjs keeps notes of past calls, when that is switched on.
 export function createMemory({ nameOf, now = Date.now }) {
   const saying = new Map() // person -> what they are saying right now
   let lines = [], told = 0, alive = true
@@ -19,6 +20,8 @@ export function createMemory({ nameOf, now = Date.now }) {
     /** The last things that were said, to understand the next one. */
     last: (n, except) => [...lines.slice(-n), ...open(except)].map(show).join('\n'),
     text: () => [...lines, ...open()].sort((a, b) => a.at - b.at).map(l => `[${new Date(l.at).toTimeString().slice(0, 5)}] ${show(l)}`).join('\n'),
+    /** Did anybody say something? */
+    any: () => lines.some(l => l.name && l.name !== 'You'),
     clear() { alive = false; saying.clear(); lines = [] },
   }
 }

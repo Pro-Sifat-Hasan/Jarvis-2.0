@@ -1,5 +1,6 @@
 // Live talking in a Discord voice channel. Joins only when the owner asks, says so in the chat,
-// and forgets everything that was said when it leaves (memory.mjs). live.mjs is the speech service, turns.mjs decides when it is the bot's turn.
+// and keeps no sound. What was said is forgotten when it leaves (memory.mjs), or kept as written notes when
+// the owner switched that on (meetings.mjs). live.mjs is the speech service, turns.mjs decides when it is the bot's turn.
 import { readFileSync } from 'node:fs'
 import { join as path } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -10,8 +11,9 @@ import { createTurns, nameFinder } from './turns.mjs'
 
 const RATE = 16_000, TICK = 100, MAX_LOOKUPS = 60
 
-/** gateway(op, data) sends to Discord and says whether it could; lookUp(question, said) and recall(question, said) -> text; judge({ who, people, said, last, heard, named, follows }) -> whether heard is meant for the bot. */
-export function createCalls({ config, key, gateway, lookUp, recall, judge, log, facts, tell, load = () => import('@discordjs/voice') }) {
+/** gateway(op, data) sends to Discord and says whether it could; lookUp(question, said) and recall(question, said) -> text; judge({ who, people, said, last, heard, named, follows }) -> whether heard is meant for the bot.
+ * meetings: past calls, or null; recallPast(question, notes) and sumUp(notes) -> text. */
+export function createCalls({ config, key, gateway, lookUp, recall, recallPast, sumUp, meetings = null, judge, log, facts, tell, load = () => import('@discordjs/voice') }) {
   const set = { idleMinutes: 30, minutesPerDay: 180, ...config.call }
   const where = new Map() // person -> { guild, channel }, for everybody in a voice channel
   let me = null, call = null, joining = false, adapter = null, day = '', used = 0
@@ -33,7 +35,7 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
   const people = channel => [...where].filter(([id, v]) => v.channel === channel && id !== me?.id && !v.bot).map(([id]) => id)
 
   /** Resolves when it is in the call and can hear and talk. chat: the text channel for messages. */
-  async function join({ guild, channel, chat, names }) {
+  async function join({ guild, channel, channelName, chat, names }) {
     if (call || joining) throw new Error('I am already in a call.')
     const today = new Date().toDateString()
     if (today !== day) { day = today; used = 0 }
@@ -50,7 +52,10 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
       const memory = createMemory({ nameOf })
       const voices = { last: 0 } // when somebody was last heard talking
       let spoken = '', lastSaid = '', lookups = 0
-      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0, deaf: 0 }
+      const c = { channel, chat, started: Date.now(), addressed: Date.now(), alone: 0, deaf: 0, asker: null }
+      const record = { id: c.started, started: c.started, channel: channelName || 'call', people: {}, notes: '', summary: '' }
+      // Now and then, so a restart loses at most half a minute.
+      const keep = () => { if (!meetings || !memory.any()) return; record.ended = Date.now(); record.notes = memory.text(); try { meetings.save(record) } catch (e) { log('call: could not save the notes:', e.message) } }
       const gone = why => { log('call: speech service gone:', why); stop('The speech service stopped working, so I left the call.') }
       const say = speaker(voice, voices, () => turns.spoke())
       const turns = createTurns({
@@ -58,7 +63,7 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
         judge: (id, heard, how) => judge({ ...how, who: nameOf(id), people: people(c.channel).map(nameOf), said: memory.last(10, id), last: lastSaid, heard }),
         bot: {
           begin(id) {
-            c.addressed = Date.now(); say.fresh()
+            c.addressed = Date.now(); c.asker = id; say.fresh()
             // It reads what was said since its last turn, so it can answer with the discussion in mind.
             const news = memory.news(id).slice(-8000)
             live.note(`[${news ? `Said in the call since your last turn, for you to know:\n${news}\n` : ''}Now ${nameOf(id)} talks to you.]`)
@@ -69,14 +74,19 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
       })
       const system = readFileSync(path(import.meta.dirname, 'call-prompt.md'), 'utf8').replaceAll('{BOT}', config.botName).replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', config.about) + facts();
       live = await startLive({
-        key: key(), model: set.model, voice: set.voice, system, log,
+        key: key(), model: set.model, voice: set.voice, past: Boolean(meetings), system, log,
         on: {
           audio: say.sound,
           said(t) { spoken += t },
           done() { if (say.done() && spoken) { memory.said(spoken); lastSaid = spoken } spoken = ''; turns.done() },
           async tool(name, q) {
             if (++lookups > MAX_LOOKUPS) return 'You have looked up enough in this call. Ask them to write the question in the chat.'
-            const t = Date.now()
+            const t = Date.now(), asker = c.asker
+            if (name === 'ask_past_meetings') {
+              const notes = meetings?.about(asker, { owner: asker === config.ownerId, except: record.id })
+              if (!notes) return `There are no notes of an earlier call that ${nameOf(asker)} was in. Tell them so. Calls they were not in are not for them.`
+              try { return await recallPast(q, notes) } finally { log('call: ask_past_meetings took', `${((Date.now() - t) / 1000).toFixed(0)}s`) }
+            }
             try { return await (name === 'ask_meeting' ? recall : lookUp)(q, memory.text()) } finally { log(`call: ${name} took`, `${((Date.now() - t) / 1000).toFixed(0)}s`) }
           },
           closed: gone,
@@ -134,6 +144,7 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
       const roll = () => {
         const now = people(c.channel)
         now.forEach(listenTo)
+        for (const id of now) record.people[id] = nameOf(id)
         if (now.length === here.length && now.every(id => here.includes(id))) return
         for (const id of now) if (!here.includes(id)) memory.event(here.length ? `${nameOf(id)} joined the call` : `${nameOf(id)} is in the call`)
         for (const id of here) if (!now.includes(id)) { memory.event(`${nameOf(id)} left the call`); forget(id) }
@@ -155,6 +166,7 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
       const watch = setInterval(() => {
         roll()
         const now = Date.now()
+        if (now - (c.saved || c.started) > 30_000) { c.saved = now; keep() }
         if (now - (c.kept || c.started) > 80_000) { c.kept = now; if (!say.talking()) live.note('[The call goes on.]') } // it hangs up after two quiet minutes
         c.alone = people(c.channel).length ? 0 : c.alone || now
         if (c.alone && now - c.alone > 30_000) return stop()
@@ -164,6 +176,8 @@ export function createCalls({ config, key, gateway, lookUp, recall, judge, log, 
       c.notes = memory.text
       c.end = () => {
         clearInterval(listen); clearInterval(watch)
+        keep()
+        if (meetings && record.notes) sumUp(record.notes).then(s => { record.summary = s; meetings.save(record); meetings.tidy(); log('call: notes saved') }, e => log('call: no summary:', e.message.slice(0, 150)))
         for (const id of [...ears.keys()]) forget(id)
         memory.clear()
         used += (Date.now() - c.started) / 60_000

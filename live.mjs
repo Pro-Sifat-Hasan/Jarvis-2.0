@@ -62,7 +62,7 @@ export async function startEar({ key, model = EAR_MODEL, words = [], on, log = (
 }
 
 /** on.audio(pcm 24 kHz mono), on.said(text), on.done() after a spoken turn, on.tool(name, question) -> Promise<text>, on.closed(reason). */
-export async function startLive({ key, model = LIVE_MODEL, voice, system, on, log = () => {} }) {
+export async function startLive({ key, model = LIVE_MODEL, voice, past = false, system, on, log = () => {} }) {
   const cancelled = new Set()
   const ask = (name, description, question) => ({ name, description, behavior: 'NON_BLOCKING', parameters: { type: 'OBJECT', properties: { question: { type: 'STRING', description: question } }, required: ['question'] } })
   const s = await session({
@@ -74,6 +74,7 @@ export async function startLive({ key, model = LIVE_MODEL, voice, system, on, lo
       tools: [{ functionDeclarations: [
         ask('look_up', 'Looks up a question about the product or the team\'s work in the real code and the team notes, or thinks a harder question through: advice, a plan, comparing options. It knows what was said in this call. Takes 10 to 40 seconds. Use it for every question about how the product works, what is live or was decided earlier, and whenever a good answer needs real thought, unless the answer is in your facts.', 'The complete question in English, understandable on its own'),
         ask('ask_meeting', 'Reads the notes of this whole call: everything that was said, by whom and when. Use it when somebody asks what was said, decided, agreed or promised, what they missed, who does what, or wants a summary.', 'What they want to know about the call, in English, with the name of the person who asks'),
+        ...(past ? [ask('ask_past_meetings', 'Reads the notes of earlier calls, from before this one. Use it when somebody asks about a past meeting: last time, yesterday, last week, what was decided or promised then, or whether something was discussed before. Takes about 10 seconds.', 'What they want to know, in English, with the day or topic they mean and the name of the person who asks')] : []),
       ] }],
       realtimeInputConfig: { automaticActivityDetection: { disabled: true } }, // turns.mjs decides when it is its turn
       contextWindowCompression: { slidingWindow: {} },

@@ -19,7 +19,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 | `bot.mjs` | The Discord connection and the answers |
 | `dev.mjs` | Builds a request and opens the pull request |
 | `server.mjs` | Optional: lets Claude Code itself read and send Discord messages |
-| `call.mjs`, `live.mjs`, `turns.mjs`, `memory.mjs`, `sound.mjs` | Talking in a voice channel |
+| `call.mjs`, `live.mjs`, `turns.mjs`, `memory.mjs`, `meetings.mjs`, `sound.mjs` | Talking in a voice channel |
 | `call-prompt.md` | How it behaves in a call |
 | `work.mjs` | Remembers its open pull requests and questions |
 | `prompt.md` | The bot's rules for answering |
@@ -191,7 +191,9 @@ It speaks only when somebody says its name, or when the person who called it goe
 
 Only the owner can call it in. **Anybody can send it away** with `@Jarvis leave`. It also leaves when everybody is gone.
 
-**Tell your team:** while it is in the call, everything said there goes to Google, not only what is meant for the bot. It is written down with names so you can ask "what did we decide?" or "what did I miss?"; those notes go to Claude when somebody asks. They are only in the bot's memory and are gone when it leaves. No sound is kept. Use a paid key for private talk.
+**Tell your team:** while it is in the call, everything said there goes to Google, not only what is meant for the bot. It is written down with names so you can ask "what did we decide?" or "what did I miss?"; those notes go to Claude when somebody asks. No sound is kept, and the notes are gone when it leaves. Use a paid key for private talk.
+
+**Remember past meetings (optional).** With `"keepMeetings": true` under `call`, it keeps the written notes and a short summary of every call, and answers questions like "what did we decide last week?" in a later call. It says so in the chat when it joins; ask your team first. Only somebody who was in a meeting can ask about it, and the owner about all of them. The notes are plain files in `meetings` inside `dataDir`, on your PC; delete a file and it is forgotten. After `keepDays` (180) they are deleted.
 
 Optional settings in `config.json`: `"call": { "voice": "Charon", "idleMinutes": 30, "minutesPerDay": 180, "names": "jarvis|jervis" }`. `names` is a pattern for how the speech service spells the bot's name; set it when your bot has another name and your team speaks a language with its own script. How it talks is in `call-prompt.md`.
 
