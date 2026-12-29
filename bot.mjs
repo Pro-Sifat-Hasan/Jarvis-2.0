@@ -35,7 +35,7 @@ const SETTLE_MS = 2500        // people split one thought over several messages
 const BURST_MS = 3 * 60_000   // how far apart those messages can be
 const LISTEN_MS = 40_000      // without a tag: give people time to answer each other first
 const LISTEN_PER_DAY = 300
-const TALK_MS = 3 * 60_000    // after a reply, the same person needs no tag
+const TALK_MS = 15 * 60_000    // after a reply, the same person needs no tag
 const VOICE = join(DATA, 'voice')
 const MAX_VOICE = 12 * 1024 * 1024, MAX_VOICE_S = 600, MAX_TEXT = 100 * 1024
 const MAX_IMAGES = 6, MAX_IMAGE = 4 * 1024 * 1024
@@ -386,7 +386,15 @@ async function work(job) {
       summary: r.summary, decisions: r.decisions, sql: r.sql, ask: r.questions, questions: [], state: 'open', untold: true, run: Date.now(),
     })
     // A picture of the result, while its branch is still in the work folder.
-    remember(pr, { shots: await takeShots({ pr, title: find(pr).title, does: find(pr).does, base: config.dev?.baseBranch || 'main', think, log }) })
+    const photograph = () => takeShots({ pr, title: find(pr).title, does: find(pr).does, asked: find(pr).spec, base: config.dev?.baseBranch || 'main', think, log })
+    let shots = await photograph()
+    if (shots.flaw) {
+      // Correct how it looks once, before anybody is told. If that fails, the finished work stays as it is.
+      const fix = await build({ ...job, title: find(pr).title, update: { ...find(pr) }, spec: `The finished page was photographed and has a flaw in how it looks. Fix only this and keep everything else as it is: ${shots.flaw}` }, { claude: claudeExe(), log, halted: paused }).catch(e => { log('flaw not fixed', e.message.slice(0, 200)) })
+      if (fix?.pr) shots = await photograph()
+      if (shots.flaw) remember(pr, { decisions: [`Look at this first: ${shots.flaw}`, ...(find(pr).decisions || [])] })
+    }
+    remember(pr, { shots: [...shots] })
     // Don't hold the next job while GitHub runs its tests.
     finish(pr).catch(e => log('finish', pr, e.message))
   } catch (e) {
@@ -750,7 +758,8 @@ if (flag === '--voice-test') {
 }
 if (flag === '--shots') {
   const x = find(Number(channel))
-  console.log(await takeShots({ pr: `test-${x.pr}`, title: x.title, does: x.does, base: config.dev.baseBranch || 'main', think, log: console.log }))
+  const r = await takeShots({ pr: `test-${x.pr}`, title: x.title, does: x.does, asked: x.spec, base: config.dev.baseBranch || 'main', think, log: console.log })
+  console.log([...r], r.flaw || 'no flaw')
   process.exit(0)
 }
 if (flag === '--missed') {
