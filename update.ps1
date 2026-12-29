@@ -2,7 +2,9 @@
 Set-Location $PSScriptRoot
 git pull --ff-only
 if ($LASTEXITCODE) { throw 'Could not update. If you changed shared files yourself, save them with git first.' }
-if (Get-ScheduledTask 'Discord AI Bot' -ErrorAction SilentlyContinue) {
-  Stop-ScheduledTask 'Discord AI Bot'; Start-ScheduledTask 'Discord AI Bot'
+$name = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'config.json')) | ConvertFrom-Json).taskName
+if (-not $name) { $name = 'Discord AI Bot' }
+if (Get-ScheduledTask $name -ErrorAction SilentlyContinue) {
+  & (Join-Path $PSScriptRoot 'restart.ps1')
   Write-Host 'Updated and restarted.'
 } else { Write-Host 'Updated. Start the bot again: node bot.mjs' }

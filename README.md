@@ -121,7 +121,7 @@ powershell -ExecutionPolicy Bypass -File .\autostart.ps1
 The bot now runs hidden and starts when you sign in. After you change `bot.mjs`, `dev.mjs` or `config.json`, restart it:
 
 ```powershell
-Stop-ScheduledTask 'Discord AI Bot'; Start-ScheduledTask 'Discord AI Bot'
+powershell -ExecutionPolicy Bypass -File .\restart.ps1
 ```
 
 Changes to `prompt.md`, `knowledge.md`, `style.md`, `holds.md` and `builders.json` work at once.
@@ -293,7 +293,7 @@ Look in `bot.log` first.
 | Answers are wrong or too general | Add facts to `knowledge.md`, and check `project.repo` and `liveBranch` |
 | The owner gets no private messages | Check `ownerId`, and allow messages from server members in Discord |
 | It cannot hear voice messages | Run step 7 again |
-| `The bot is already running` | Stop the other copy first |
+| `The bot is already running` | Run `restart.ps1`; stopping only the Windows task can leave the old copy running |
 | You think the token leaked | Reset it in the Developer Portal at once, then run `set-token.ps1` |
 
 ## A tip
