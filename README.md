@@ -10,7 +10,7 @@ It runs on your own PC with [Claude Code](https://claude.com/claude-code). There
 2. The bot collects the last messages, images and voice messages of that channel.
 3. Claude reads what it needs from a **read-only copy** of your live code, then writes a short answer.
 4. If the owner has to decide something, the owner gets a private message with who, what and how.
-5. If an allowed teammate asks for a change, the bot builds it on a **new branch** and opens a **pull request**. The owner reviews and merges. The bot never merges and never deploys.
+5. If an allowed teammate asks for a change, the bot reacts with a thumbs-up, builds it on a **new branch** and opens a **pull request**. When GitHub's tests are done it sends one message to that person and one to the owner. The owner reviews and merges. The bot never merges and never deploys.
 6. If something is left for that teammate to decide, the bot asks in the channel, notices the answer even without a mention, and updates the same pull request. When no answer comes, it reminds them once when they are online and once a day later.
 7. In channels you choose, it also reads messages nobody addressed to it, and steps in only when it can really help.
 
@@ -185,7 +185,7 @@ Do this only after the bot has answered well for some days.
 5. On GitHub, protect your main branch so that nothing is merged without your review.
 6. Restart the bot and ask for something small, for example: `@Jarvis please change the button text on the login page to "Sign in"`.
 
-The bot posts the pull request link in the channel, sends you a private message, and tells you when GitHub's tests finish.
+The bot reacts with a thumbs-up and works quietly. When GitHub's tests are done, it posts one message with the link in the channel and sends you one private message.
 
 ## Step 9: Let Claude Code use Discord (optional)
 

@@ -134,12 +134,13 @@ export async function build(job, { claude, log, dry = false, halted = () => fals
 /** 'open' | 'merged' | 'closed', or null when GitHub does not answer. */
 export const prState = url => run('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], { timeout: 15_000 }).then(s => s.trim().toLowerCase(), () => null)
 
-/** Waits for GitHub's checks: 'passed' | 'failed: names' | 'still running'. */
+/** Waits for GitHub's checks: 'passed' | 'failed: names' | 'still running' | 'none'. */
 export async function ciResult(pr) {
   for (let i = 0; i < 40; i++) {
     await new Promise(r => setTimeout(r, 45_000))
     const out = await run('gh', ['pr', 'checks', pr, '--json', 'name,bucket']).catch(e => e.stdout || '')
-    let c; try { c = JSON.parse(out) } catch { continue }
+    let c; try { c = JSON.parse(out || '[]') } catch { continue }
+    if (!c.length && i >= 4) return 'none'
     if (!c.length || c.some(x => x.bucket === 'pending')) continue
     const bad = c.filter(x => x.bucket === 'fail' || x.bucket === 'cancel').map(x => x.name)
     return bad.length ? `failed: ${bad.join(', ').slice(0, 200)}` : 'passed'
