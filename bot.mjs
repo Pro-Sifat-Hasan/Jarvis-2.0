@@ -83,13 +83,33 @@ const post = (channel, body, files) => api('POST', `/channels/${channel}/message
 // A read-only copy of the live code, renewed when a new version goes live.
 const run = promisify(execFile)
 const git = async (...a) => (await run('git', ['-C', REPO, ...a], { windowsHide: true, timeout: 30_000, maxBuffer: 4e6 })).stdout.trim()
+// The team's own notes and decisions (config.project.notes), kept beside the code as "team-notes".
+// They come from the newest branch, without the files that "hide" names: anyone on the server can ask.
+const NOTES = config.project?.notes
+async function addNotes(dir) {
+  if (!NOTES?.paths?.length) return
+  const from = NOTES.branch || NEXT || LIVE, sha = await git('rev-parse', '--short=12', from), mark = join(dir, '.notes')
+  const want = `${sha} ${JSON.stringify(NOTES)}`
+  if (existsSync(mark) && readFileSync(mark, 'utf8') === want) return
+  const hidden = (NOTES.hide || []).map(h => new RegExp(h, 'i')), out = join(dir, 'team-notes'), tmp = `${out}-${process.pid}`
+  mkdirSync(tmp, { recursive: true })
+  const files = (await git('ls-tree', '-r', '--name-only', from, '--', ...NOTES.paths)).split('\n').filter(f => f && !hidden.some(h => h.test(f)))
+  await Promise.all(files.map(async f => {
+    // An index line that points to a hidden note goes too.
+    const text = (await git('show', `${from}:${f}`)).split('\n').filter(l => !/^\s*-/.test(l) || !hidden.some(h => (l.match(/\]\(([^)]+)\)/g) || []).some(x => h.test(x)))).join('\n')
+    writeFileSync(join(tmp, f.split('/').pop()), text)
+  }))
+  rmSync(out, { recursive: true, force: true }); renameSync(tmp, out); writeFileSync(mark, want)
+  log('team notes', sha, files.length)
+}
+const notesIndex = dir => { try { return readFileSync(join(dir, 'team-notes', NOTES?.index || 'MEMORY.md'), 'utf8').slice(0, 40_000) } catch { return '' } }
 let making = null
-const systemView = () => (making ||= makeView().finally(() => { making = null }))
+const systemView = renew => (making ||= makeView(renew).finally(() => { making = null }))
 let fetched = 0
-async function makeView() {
+async function makeView(renew) {
   if (!REPO) return null
   try {
-    if (Date.now() - fetched > 10 * 60_000) { fetched = Date.now(); await git('fetch', '-q', 'origin').catch(e => log('fetch failed:', e.message.slice(0, 120))) }
+    if (!fetched || (renew && Date.now() - fetched > 9 * 60_000)) { fetched = Date.now(); await git('fetch', '-q', 'origin').catch(e => log('fetch failed:', e.message.slice(0, 120))) }
     const sha = await git('rev-parse', '--short=12', LIVE)
     const dir = join(VIEWS, sha)
     if (!existsSync(dir)) {
@@ -102,6 +122,7 @@ async function makeView() {
       for (const d of readdirSync(VIEWS)) if (/^[0-9a-f]{12}$/.test(d) && d !== sha) try { rmSync(join(VIEWS, d), { recursive: true, force: true }) } catch {}
       log('system view', sha)
     }
+    await addNotes(dir).catch(e => log('no team notes:', e.message.slice(0, 150)))
     const [live_since, waiting] = await Promise.all([git('log', '-1', '--format=%cI', LIVE), NEXT ? git('log', '--format=%s', '-30', `${LIVE}..${NEXT}`) : ''])
     return { dir, live_since, built_not_live_yet: waiting.split('\n').filter(x => /^(feat|fix|perf)/.test(x)) }
   } catch (e) { log('no system view:', e.message.slice(0, 200)); return null }
@@ -109,6 +130,8 @@ async function makeView() {
 
 // The bot's character and rules. Read fresh, so an edit works at once.
 const systemPrompt = () => readFileSync(join(HERE, 'prompt.md'), 'utf8').replaceAll('{BOT}', config.botName).replaceAll('{OWNER}', BOSS).replaceAll('{ABOUT}', config.about).replaceAll('{STYLE}', readText('style.md')) + local('prompt.local.md')
+
+const knows = view => { const i = view && notesIndex(view.dir); return i ? `\n\nThe team's notes, one line each; the notes themselves are in the folder team-notes:\n${i}` : '' }
 
 let exe
 function claudeExe() {
@@ -287,6 +310,12 @@ function plain(m, me) {
   return t.trim()
 }
 
+/** Of several messages in a row, the one to react or reply to: the voice message, else the last with words or a file. An empty tag only when there is nothing else. */
+function mainOf(said) {
+  const words = x => (x.content || '').replace(/<@[!&]?\d+>/g, '').trim()
+  return said.findLast(x => x.attachments?.some(isVoice)) || said.findLast(x => words(x) || x.attachments?.length) || said.at(-1)
+}
+
 const readText = f => { try { return readFileSync(join(HERE, f), 'utf8').slice(0, 4000) } catch { return '' } }
 /** Who may ask for a build: Discord ids in builders.json. Read fresh, so an edit works at once. */
 const builders = () => { try { return Object.keys(JSON.parse(readFileSync(join(HERE, 'builders.json'), 'utf8'))) } catch { return [] } }
@@ -431,24 +460,25 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
   typing(); const tick = setInterval(typing, 8000)
   try {
   const spoken = all.slice(0, a).filter(x => x.attachments?.some(isVoice)).slice(-2)
-  await openFiles([...said, ...replied, ...spoken])
+  const near = all.slice(Math.max(0, a - 6), a).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse(), began = Date.now()
+  // Everything the answer needs, fetched side by side.
+  const [, view, place, open, pics] = await Promise.all([openFiles([...said, ...replied, ...spoken]), systemView(), channelName(m.channel_id), openWork(m.channel_id), imagesOf([...said, ...replied, ...near])])
   const line = x => ({
     from: x.author.id === me.id ? `${config.botName} (you)` : nameOf(x), time: x.timestamp, text: plain(x, me),
     ...(x.referenced_message && { replying_to: { from: x.referenced_message.author.id === me.id ? `${config.botName} (you)` : nameOf(x.referenced_message), text: plain(x.referenced_message, me).slice(0, 1500) } }),
   })
   let facts = ''; try { facts = readFileSync(join(HERE, 'knowledge.md'), 'utf8').slice(0, 8000) } catch {}
-  const view = await systemView()
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
-  const prompt = JSON.stringify({ now: new Date().toString(), channel: await channelName(m.channel_id), facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), open_work: await openWork(m.channel_id), tagged, earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
+  const prompt = JSON.stringify({ now: new Date().toString(), channel: place, facts, system, on_hold: readText('holds.md'), can_request_build: devReady() && builders().includes(m.author.id), open_work: open, tagged, earlier_messages: all.slice(0, a).map(line), answer_this: said.map(line), ...(missed && { you_were_offline: away, written_since: since.map(line) }) }, null, 1)
 
-    const near = all.slice(Math.max(0, a - 6), a).filter(x => at(said[0]) - at(x) < 30 * 60_000).reverse()
-    const pics = await imagesOf([...said, ...replied, ...near])
-    let text = await think(prompt, pics, view?.dir)
+    const ready = Date.now()
+    let text = await think(prompt, pics, view?.dir, { system: systemPrompt() + knows(view) })
+    log('thought', m.id, `${((Date.now() - ready) / 1000).toFixed(0)}s, prepared in ${((ready - began) / 1000).toFixed(1)}s`)
     if (dry) return { content: text }
     for (const x of said) handled.add(x.id)
     markDone(said.map(x => x.id))
     while (handled.size > 1000) handled.delete(handled.values().next().value)
-    const last = said[said.length - 1], talk = `${m.channel_id}:${m.author.id}`
+    const last = mainOf(said), talk = `${m.channel_id}:${m.author.id}`
     // Decisions about open work: only from the person who asked for it, the owner or a builder.
     const mayDecide = x => x && x.state === 'open' && x.channel === m.channel_id && [x.whoId, OWNER, ...builders()].includes(m.author.id)
     const settled = find(Number(text.match(/\[\[SETTLED\s+#?(\d+)\s*\]\]/)?.[1]))
@@ -677,7 +707,7 @@ function connect(me) {
 const [flag, channel, message] = process.argv.slice(2)
 if (flag === '--ask') {
   const view = await systemView()
-  console.log(await think(JSON.stringify({ now: new Date().toString(), channel: 'test', facts: readText('knowledge.md'), system: view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }, on_hold: readText('holds.md'), can_request_build: devReady(), tagged: true, earlier_messages: [], answer_this: [{ from: 'Test', text: process.argv.slice(3).join(' ') }] }), [], view?.dir))
+  console.log(await think(JSON.stringify({ now: new Date().toString(), channel: 'test', facts: readText('knowledge.md'), system: view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }, on_hold: readText('holds.md'), can_request_build: devReady(), tagged: true, earlier_messages: [], answer_this: [{ from: 'Test', text: process.argv.slice(3).join(' ') }] }), [], view?.dir, { system: systemPrompt() + knows(view) }))
   process.exit(0)
 }
 if (flag === '--dm') { console.log('sent', (await dmOwner(readFileSync(0, 'utf8').trim(), process.argv.slice(3))).id); process.exit(0) }
@@ -731,6 +761,7 @@ if (flag === '--try') {
   // "Who is online" only when it is switched on for this bot, or Discord refuses the connection.
   seesPresence = await api('GET', '/applications/@me').then(a => Boolean(a.flags & (1 << 12 | 1 << 13)), () => false)
   setInterval(() => followUp().catch(e => log('follow-up', e.message)), 5 * 60_000)
+  systemView(true).catch(() => {}); setInterval(() => systemView(true).catch(() => {}), 10 * 60_000)
   for (const pr of untold()) finish(pr).catch(e => log('finish', pr, e.message))
   // Work that a restart or shutdown cut off starts again by itself, once.
   for (const cut of interrupted()) {

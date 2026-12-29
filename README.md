@@ -205,6 +205,14 @@ Do this only after the bot has answered well for some days.
 
 The bot reacts with a thumbs-up and works quietly. When GitHub's tests are done, it posts one message with the link in the channel and sends you one private message.
 
+### Your team's notes and decisions (optional)
+
+If your project keeps notes in Markdown, the bot can use them: it then knows why things are as they are and what was already decided. Everybody on your server can ask it, so hide notes about security, passwords and money:
+
+```json
+"project": { "notes": { "branch": "origin/main", "paths": ["docs/notes"], "index": "README.md", "hide": ["security", "password", "pricing"] } }
+```
+
 ### Screenshots of finished work (optional, for web projects)
 
 The bot can send a picture of the changed page with its "it is ready" message. It opens the page on your PC with made-up data: no login, no keys, no real customers. Claude checks the picture first, and when it is not good, none is sent. A change that touches server code gets no picture.
