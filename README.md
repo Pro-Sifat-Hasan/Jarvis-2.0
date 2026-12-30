@@ -273,6 +273,16 @@ Install `puppeteer` in your web project, then add to `config.json`:
 
 If your pages need a signed-in user, describe it in `screens.local.md`, and put the answers every page needs in `screens.local.mjs` (`export const mocks = [{ path: '/api/me', body: { name: 'Demo' } }]`).
 
+### Your own notes (optional)
+
+The bot can also read a folder of Markdown notes, such as an Obsidian vault. It works on a copy and never changes your notes:
+
+```json
+"vault": { "path": "D:/My Vault", "index": "Start Here.md", "hide": ["^Private/"], "hideSections": ["security"] }
+```
+
+`index` is the note that says where things are. Files and sections you hide, and text that looks like a key, password or card number, are taken out of the copy. For everything else only a rule in the prompt keeps it private, so hide what nobody on the server may ever learn.
+
 ## Step 9: Let Claude Code use Discord (optional)
 
 With this you can tell Claude Code on your PC things like *"read the support channel and summarise it"* or *"send this file to the team"*.
