@@ -285,6 +285,8 @@ The bot can also read a folder of Markdown notes, such as an Obsidian vault. It 
 
 Notes that match `ownerOnly` are for you alone. The bot gets them only while it answers you in your own DM; in every other channel, in calls and in builds they are not loaded at all.
 
+With `"ownerOnlyIn": "everywhere"` the bot knows them in every text channel too, and says a detail there only when you ask for it yourself. That is a rule, not a lock: a clever question might still get something out. Leave it out if that is too risky.
+
 ## Step 9: Let Claude Code use Discord (optional)
 
 With this you can tell Claude Code on your PC things like *"read the support channel and summarise it"* or *"send this file to the team"*.
