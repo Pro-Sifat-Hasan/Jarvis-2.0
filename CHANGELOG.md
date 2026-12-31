@@ -1,5 +1,18 @@
 # Changes
 
+## 2.2.0 (31 December 2026)
+
+**New**
+- Long tasks run in the background, up to three at once, while the chat and calls go on. They can send out read-only helpers.
+- It always knows what it is doing: every answer and call gets the real state of its work from the program.
+- Its own memory: a folder of notes for each project.
+- Voice messages in the chat when you ask for them.
+- A second reviewer looks at every change before the pull request.
+
+**Fixed**
+- Big development failed with "Autocompact is thrashing": it has more room now, lets helpers read, goes on where it was cut off, and builds a too big request in parts.
+- It said that running work was not started, and in a call that work was sent for review when it had only begun.
+
 ## 2.1.0 (31 December 2026)
 
 - The daily standup, written from the owner's work on GitHub: a private draft first, then in the team's channel.

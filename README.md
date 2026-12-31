@@ -14,13 +14,16 @@ This repository holds only the program. Your name, notes, keys and settings stay
 | **Know you** | Reads your Markdown notes (an Obsidian vault, for example): who you are, how you work, what you decided |
 | **Remember everywhere** | What you ask in a channel, it knows in a call, and the other way round. Private things stay private |
 | **Talk** | Joins a voice channel, listens to everybody, and speaks when it is meant |
-| **Build** | Turns a request or an issue into a new branch and a pull request, in your main project or any other repository of yours |
+| **Build** | Turns a request or an issue into a new branch and a pull request, checked by a second reviewer first, in your main project or any other repository of yours |
 | **Handle GitHub** | Reads issues, pull requests, CI runs and logs; writes issues and comments; merges when you press the button |
 | **Use a computer** | Works in its own browser. Ask "how far are you?" and it shows its screen |
 | **Research** | Looks things up on the web, with sources |
 | **WhatsApp** | Reads your chats for you and prepares replies; you press the button to send |
 | **Keep your notes fresh** | Tells you when a note is out of date and proposes the exact change; backs the notes up every day |
 | **Write your standup** | Every evening, from what you really did on GitHub: you see the draft first, then it goes to your team |
+| **Work while you talk** | Long tasks run in the background, up to three side by side with helpers of their own. Ask "how far are you?" at any time, in the chat or in a call |
+| **Keep its own memory** | One folder of short notes for each project, written by itself: decisions, traps, what you like |
+| **Speak in the chat** | Ask for an answer by voice, and it sends a voice message |
 | **Work by the clock** | Reminders and regular tasks: *"every Sunday at 9, tell me which pull requests wait for me"* |
 | **Watch its costs** | A meter, a daily limit, and automatic summaries, so it stays cheap |
 

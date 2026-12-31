@@ -36,6 +36,8 @@ The dollars are what the API would charge. On a Claude plan you do not pay them;
 | `project.show`, `project.hide` | What the bot may see of it, and what never |
 | `project.notes` | Your team's notes: `branch`, `paths`, `index`, `hide` |
 | `dev.baseBranch`, `dev.allowed`, `dev.checks`, `dev.format`, `dev.perDay` | Development, see [step 8](SETUP.md) |
+| `dev.contextTokens` | How much it holds in mind while it develops (300,000). Too little, and big work goes round in circles |
+| `dev.review` | `false` switches off the second look at every change |
 | `dev.effort` | `high` by default: code is worth more thinking |
 | `dev.ownerCanMerge` | Merging its own pull requests from the chat |
 | `dev.otherRepos` | Work in your other repositories, only for you |
@@ -59,6 +61,7 @@ The dollars are what the API would charge. On a Claude plan you do not pay them;
 | Setting | What it does |
 |---|---|
 | `call.voice` | One of Google's voices. `Charon` (default), `Puck`, `Fenrir` and `Orus` are men's voices; `Kore`, `Aoede` and `Leda` women's |
+| `voice.speakModel` | The speech model for voice messages in the chat; they use the voice of `call.voice` |
 | `call.languages` | The languages your team speaks, such as `["bn-BD", "en-US"]` |
 | `call.names` | A pattern for how speech recognition writes the bot's name, when it is not Jarvis |
 | `call.keepMeetings`, `call.keepDays` | Keep written notes of calls (180 days). Ask your team first |

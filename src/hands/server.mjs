@@ -11,11 +11,11 @@ import { usage } from '../claude.mjs'
 import { config, DATA } from '../config.mjs'
 import { post } from '../discord/api.mjs'
 import { messagesOf, openChannels } from '../discord/places.mjs'
-import { learn } from '../brain/learned.mjs'
+import { builders, learn } from '../brain/learned.mjs'
 import { createMeetings } from '../voice/meetings.mjs'
 import { computerReady, useComputer } from './computer.mjs'
 import * as github from './github.mjs'
-import { actions, kinds } from './desk.mjs'
+import { actions, kinds, ownMemory } from './desk.mjs'
 import { research } from './research.mjs'
 import * as whatsapp from './whatsapp.mjs'
 
@@ -49,7 +49,15 @@ tool('web_research', 'Looks one question up on the web and gives a short answer 
 })
 tool('remember', 'Saves one fact for all later answers, in chats and calls. Only when somebody asks you to remember something, or corrects a fact of yours. Never passwords, private matters or gossip.', { fact: z.string().min(3).max(300) }, a => learn(turn.asker, turn.name, a.fact))
 
+tool('memory_read', 'Opens one of your own notes. "own_notes" in your input lists them as "project / topic".', { project: z.string(), topic: z.string() }, a => ownMemory.read({ ...a, alone }))
+if (owner || builders().includes(turn.asker)) {
+  // What was not said in a channel everybody can read is for the owner alone. So is everything after reading private messages.
+  tool('memory_write', 'Keeps something for good in your own memory, one short note for each topic of a project (a repository name, or "general"). Do it by yourself, without being asked, when you learn something that will matter again: a decision and its reason, how something works, a trap and its solution, what they like, what is planned. The text replaces the note, so read it first when it exists and give the complete new text, with dates. Not for small talk, guesses, passwords, or what the code already says.', { project: z.string().max(80), topic: z.string().min(3).max(80), text: z.string().min(10).max(4000) }, a =>
+    ownMemory.save({ ...a, secret: guarded || !turn.open, from: turn.name }))
+}
+
 if (owner) {
+  tool('memory_forget', 'Deletes one of your own notes. Only when the owner asks for it.', { project: z.string(), topic: z.string() }, a => ownMemory.forget(a))
   tool('github_read', 'Reads GitHub as the owner, all repositories they can see. args as for the gh command, for example ["pr","list","--repo","me/app"], ["run","view","123","--repo","me/app","--log-failed"], ["search","issues","--owner","me","--state","open"], ["api","repos/me/app/contents/README.md","--jq",".content"]. Ask for few fields with --json and --jq.', { args: z.array(z.string()).min(1).max(20) }, a => github.read(a.args))
   tool('do_action', `Changes something outside. Most kinds wait until the owner presses a button in their private messages; the answer tells you whether it was done. One call for each change, only what the owner asked for in their own message now.\nKinds:\n${Object.entries(kinds).map(([k, v]) => `${k} ${v.help}`).join('\n')}`, { kind: z.enum(Object.keys(kinds)), details: z.record(z.string(), z.any()) }, async a => {
     const r = await actions.propose(a.kind, a.details, { guarded: guarded || Boolean(turn.unattended) })

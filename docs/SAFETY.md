@@ -33,6 +33,12 @@ There is no tool to delete a repository or branch, force-push, change secrets, a
 
 Every remembered line knows where it was said. Lines from your private chat are used only when you are alone with the bot; lines from a private channel only in that channel; lines from a call only for people who were in it. This is decided before the AI sees anything.
 
+Its own notes lie in `<dataDir>/memory`, one folder for each project. Only you and the people in `builders.json` can cause it to write there. What it did not learn in a channel everybody can read goes into a `private` folder, which it opens only when it is alone with you. Text that looks like a key or password is not saved. You can read, change and delete the files.
+
+## Work in the background
+
+Only you can start a background task. It has the same tools and the same buttons as an answer to you, and helpers that can only read. `pause` or "stop that" ends it. After a restart it asks before it does a task again.
+
 ## The browser and the web
 
 - The browser has its own profile and is signed in nowhere. Do not sign it in to accounts that matter.

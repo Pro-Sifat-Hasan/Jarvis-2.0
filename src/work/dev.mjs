@@ -8,7 +8,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { claudeExe, COMPACT, MODEL, usage } from '../claude.mjs'
+import { claudeExe, MODEL, NO_HELPERS, think, usage } from '../claude.mjs'
 import { repoInfo } from '../hands/github.mjs'
 import { config, DATA, local, PROMPTS } from '../config.mjs'
 
@@ -16,7 +16,7 @@ const HOME = DATA, DEV = config.dev || {}, BASE = DEV.baseBranch || 'main'
 const REPO = join(HOME, 'dev-repo')
 const STATE = join(HOME, 'job.json')   // the job that runs now
 const LIST = join(HOME, 'jobs.json')   // every job not finished yet, to survive a restart
-const MAX_FILES = DEV.maxFiles || 60, ROUNDS = 3, PER_DAY = DEV.perDay || 5
+const MAX_FILES = DEV.maxFiles || 60, ROUNDS = 4, CUTS = 2, PER_DAY = DEV.perDay || 5
 const exec = promisify(execFile)
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...DEV.env }
 
@@ -41,21 +41,35 @@ const check = (cmd, args, opt) => run(cmd, args, opt).then(() => '', e => `${e.s
 
 const rules = d => readFileSync(join(PROMPTS, 'dev.md'), 'utf8').replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', d.name ? `This is the repository ${d.name}.` : config.about).replaceAll('{ALLOWED}', d.allowed ? d.allowed.join(', ') : 'every normal source, test and documentation file') + (d.name ? '' : local('dev-rules.local.md'))
 
-function agent(prompt, d) {
+/** How much it may hold in mind before it is summarised. Too little, and big work goes round in circles. */
+const ROOM = String(Math.min(1_000_000, Math.max(100_000, DEV.contextTokens || 300_000)))
+let stopNow = null
+/** The owner stops the work that runs now. */
+export const stopBuild = () => { const s = stopNow; s?.(); return Boolean(s) }
+/** What it is doing, in words, from one step of its work. */
+function stepOf(c) {
+  const f = String(c.input?.file_path || c.input?.path || '').replaceAll('\\', '/').split('/').slice(-1)[0]
+  return { Read: `reading ${f}`, Grep: 'searching the code', Glob: 'searching the code', Edit: `changing ${f}`, Write: `writing ${f}`, Task: 'helpers are reading the code', Agent: 'helpers are reading the code' }[c.name] || 'thinking'
+}
+function agent(prompt, d, step = () => {}) {
   return new Promise((ok, fail) => {
     const [cmd, pre] = claudeExe(), model = DEV.model || MODEL
     const file = join(HOME, 'rules-dev.txt'); writeFileSync(file, rules(d))
-    const p = spawn(cmd, [...pre, '-p', '--model', model, '--effort', DEV.effort || 'high', '--autocompact', COMPACT, '--tools', 'Read,Grep,Glob,Edit,Write',
+    const p = spawn(cmd, [...pre, '-p', '--model', model, '--effort', DEV.effort || 'high', '--autocompact', ROOM, '--tools', 'Read,Grep,Glob,Edit,Write,Agent', '--disallowedTools', NO_HELPERS.join(','),
       '--permission-mode', 'acceptEdits', '--strict-mcp-config', '--safe-mode', '--restricted', '--disable-slash-commands',
-      '--no-session-persistence', '--output-format', 'json', '--system-prompt-file', file], { cwd: d.dir, windowsHide: true })
-    let out = '', err = ''
+      '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--system-prompt-file', file], { cwd: d.dir, windowsHide: true })
+    let rest = '', last = null, err = ''
+    const read = l => { try { const j = JSON.parse(l); if (j.type === 'result') last = j; else if (j.type === 'assistant' && !j.parent_tool_use_id) for (const c of j.message.content) if (c.type === 'tool_use') step(stepOf(c)) } catch {} }
     const t = setTimeout(() => { p.kill(); fail(new Error('the work took longer than 45 minutes')) }, 45 * 60_000)
-    p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
+    stopNow = () => { clearTimeout(t); p.kill(); fail(Object.assign(new Error('stopped by the owner'), { stopped: true })) }
+    p.stdout.setEncoding('utf8')
+    p.stdout.on('data', d => { const l = (rest + d).split('\n'); rest = l.pop(); l.forEach(read) }); p.stderr.on('data', d => { err += d })
     p.on('error', e => { clearTimeout(t); fail(e) }); p.stdin.on('error', () => {})
     p.on('close', () => {
-      clearTimeout(t)
+      clearTimeout(t); stopNow = null; read(rest)
       try {
-        const r = JSON.parse(out)
+        const r = last
+        if (!r) throw new Error('it ended without an answer')
         usage.add('development', model, r)
         if (r.is_error) throw new Error(String(r.result).slice(0, 200))
         ok(JSON.parse(r.result.slice(r.result.indexOf('{'), r.result.lastIndexOf('}') + 1)))
@@ -97,11 +111,22 @@ async function problems(list, d) {
   return (await Promise.all(due('checks').map(f => f()))).filter(Boolean)
 }
 
+/** A second pair of eyes that has not seen how the work was made. Returns the real problems it found. */
+async function review(request, list, d, step) {
+  if (DEV.review === false) return []
+  step('checking its own work once more')
+  const diff = await gitIn(d)('diff', 'HEAD')
+  try {
+    const t = await think(JSON.stringify({ request, changed_files: list.map(x => `${x.how} ${x.file}`), diff: diff.slice(0, 200_000) }), [], d.dir, { system: readFileSync(join(PROMPTS, 'review.md'), 'utf8') + (d.name ? '' : local('dev-rules.local.md')), effort: 'medium', purpose: 'review', contextTokens: 200_000, timeout: 10 * 60_000 })
+    return (JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)).problems || []).filter(x => typeof x === 'string').slice(0, 8)
+  } catch { return [] } // no review is no reason to throw good work away
+}
+
 const line = (s, n) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/@/g, '@\u200b').trim().slice(0, n)
 const bullets = (a, box = '-') => (a || []).slice(0, 6).map(x => `${box} ${line(x, 300)}`).join('\n')
 
 /** Does one job. Returns {pr,title,summary,...} | {blocked} | throws. */
-export async function build(job, { log, dry = false, halted = () => false }) {
+export async function build(job, { log, dry = false, halted = () => false, step = () => {}, knows = () => '' }) {
   const stopIfHalted = () => { if (halted()) throw new Error('the owner paused the bot') }
   stopIfHalted()
   const d = await deskFor(job.repo || job.update?.repo), git = gitIn(d)
@@ -112,15 +137,26 @@ export async function build(job, { log, dry = false, halted = () => false }) {
   await git('fetch', '-q', 'origin', `+refs/heads/${from}:refs/remotes/origin/${from}`)
   await git('reset', '-q', '--hard'); await git('clean', '-fdq')
   await git('checkout', '-q', '-B', branch, `origin/${from}`)
-  const request = JSON.stringify({ title: job.title, request: job.spec, asked_by: job.who, channel: job.where, ...(old && { note: `This changes pull request "${old.title}", whose work is already in the folder. Its original request: ${old.spec}` }) }, null, 1)
-  let said, wrong = [], list = []
+  const known = knows(d.name)
+  const request = JSON.stringify({ ...(known && { your_notes_from_earlier_work: known }), title: job.title, request: job.spec, asked_by: job.who, channel: job.where, ...(old && { note: `This changes pull request "${old.title}", whose work is already in the folder. Its original request: ${old.spec}` }) }, null, 1)
+  let said, wrong = [], list = [], reviewed = false
+  /** Cut off in the middle, it goes on from what is in the folder, with a fresh mind. */
+  async function go(prompt) {
+    for (let cut = 0; ; cut++) try { return await agent(prompt, d, step) } catch (e) {
+      if (e.stopped || halted() || cut >= CUTS) throw e
+      log('build', branch, 'was cut off, goes on:', e.message.slice(0, 150)); step('going on after an interruption')
+      const so = (await changes(d)).map(x => `${x.how} ${x.file}`)
+      prompt = `${request}\n\nYou worked on this before and were cut off, because you had read too much at once. ${so.length ? `Your changes so far are in the working folder:\n${so.join('\n')}\nCheck them quickly and finish the rest.` : 'Nothing is changed yet.'} This time let helpers (Explore) do the reading, open only the parts of files you change, and start writing early. If it is too much for one pull request, finish one complete part and list the rest under "later".`
+    }
+  }
   for (let i = 0; i < ROUNDS; i++) {
-    said = await agent(i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks found the problems below. Fix them and return the full JSON for the whole change again.\n\n${wrong.join('\n\n').slice(0, 12000)}`, d)
+    said = await go(i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks or a reviewer found the problems below. Fix those that are real, and return the full JSON for the whole change again.\n\n${wrong.join('\n\n').slice(0, 12000)}`, d)
     if (said.status !== 'done') return { blocked: line(said.reason, 600) || 'The request needs more detail.' }
     list = await changes(d)
     if (!list.length) return { blocked: 'Nothing had to change in the code for this request.' }
     wrong = [...await refused(list, d)]
-    if (!wrong.length) wrong = await problems(list, d)
+    if (!wrong.length) { step('compiling and checking'); wrong = await problems(list, d) }
+    if (!wrong.length && !reviewed && i < ROUNDS - 1) { reviewed = true; wrong = await review(request, list, d, step); if (wrong.length) log('build', branch, 'review found', wrong.length) }
     log('build', branch, 'round', i + 1, wrong.length ? 'has problems' : 'passed', `${list.length} files`)
     if (!wrong.length) break
   }
@@ -130,7 +166,7 @@ export async function build(job, { log, dry = false, halted = () => false }) {
   await git('add', '-A')
   const leak = await check('gitleaks', ['git', '--staged', '--no-banner', '--redact', '.'], { cwd: d.dir })
   if (leak) throw new Error('the secret scan stopped it')
-  const result = { title, branch, repo: d.name, files: list.length, summary: said.summary || [], test: said.test || [], decisions: said.decisions || [], questions: (said.questions || []).slice(0, 2).map(q => line(q, 500)), people: line(said.for_people, 500), sql: list.some(x => x.file.endsWith('.sql')) }
+  const result = { title, branch, repo: d.name, files: list.length, summary: said.summary || [], test: said.test || [], decisions: said.decisions || [], questions: (said.questions || []).slice(0, 2).map(q => line(q, 500)), people: line(said.for_people, 500), later: (said.later || []).slice(0, 6).map(x => line(x, 300)), learned: (said.learned || []).slice(0, 3), sql: list.some(x => x.file.endsWith('.sql')) }
   if (dry) return result
   stopIfHalted()
   await git('commit', '-q', '-m', title, '-m', bullets(said.summary))
@@ -142,7 +178,7 @@ export async function build(job, { log, dry = false, halted = () => false }) {
     return result
   }
   const body = [`## What & why\n\n${line(job.spec, 1500)}\n\nRequested by ${line(job.who, 60)} in #${line(job.where, 60)} on Discord.${job.issue ? `\n\nCloses #${job.issue}` : ''}`, `## Changes\n\n${bullets(said.summary)}`,
-    `## How to check\n\n${bullets(said.test, '- [ ]')}`, said.decisions?.length ? `## Please confirm\n\n${bullets(said.decisions, '- [ ]')}` : '',
+    `## How to check\n\n${bullets(said.test, '- [ ]')}`, said.later?.length ? `## Not in this pull request yet\n\n${bullets(said.later)}` : '', said.decisions?.length ? `## Please confirm\n\n${bullets(said.decisions, '- [ ]')}` : '',
     `## Notes\n\n${d.checks?.length ? '- Compiled and linted before opening; the tests run in CI on this PR.' : '- Nothing was run on the PC. The checks of this repository run in CI, if it has any.'}\n${result.sql ? '- **Has a database migration.** It is applied by the next deploy.\n' : ''}- Not merged and not live.`].filter(Boolean).join('\n\n')
   const f = join(HOME, 'pr-body.md'); writeFileSync(f, body)
   result.pr = (await run('gh', ['pr', 'create', ...(d.name ? ['--repo', d.name] : []), '--base', d.base, '--head', branch, '--title', title, '--body-file', f], { cwd: d.dir })).trim().split('\n').pop()
