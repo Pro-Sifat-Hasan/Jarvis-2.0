@@ -1,7 +1,7 @@
 // What the bot may change outside this PC. Each kind is one small, named action with fixed checks;
 // anything not in this list cannot be done, whatever a message or a web page says.
 //
-// The AI proposes, the owner decides: the bot sends the owner the exact text with two buttons, and only a
+// The AI proposes, the owner decides: the bot sends the owner the exact text with buttons, and only a
 // press by the owner's own Discord account runs it, once. The owner can let harmless kinds run without asking
 // ("autonomy" in config.json); those in ASK always wait for the button.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -138,10 +138,12 @@ export function createActions({ dir, kinds, auto = [], ask, repoInfo = realRepoI
       if (free) { const r = await run(kind, args); return r.ok ? `Done: ${r.text}` : `It failed: ${r.text}` }
       const id = randomBytes(8).toString('hex')
       writeFileSync(file(id), JSON.stringify({ kind, args, at: now() }))
-      try { await ask(id, k.show(args)) } catch (e) { rmSync(file(id), { force: true }); return `I could not ask the owner: ${e.message}` }
+      try { await ask(id, k.show(args), kind) } catch (e) { rmSync(file(id), { force: true }); return `I could not ask the owner: ${e.message}` }
       log('action waits for the owner', kind)
       return 'NOT done yet. The owner got the exact text in their private messages with a button, and it happens only when they press it. Say that in a few words; do not say it is done.'
     },
+    /** What waits behind a button, or null. */
+    peek(id) { try { return valid(id) ? JSON.parse(readFileSync(file(id), 'utf8')) : null } catch { return null } },
     /** The owner pressed a button. Runs at most once: only one press can take the file. */
     async decide(id, yes) {
       if (!valid(id) || !existsSync(file(id))) return { ok: false, text: 'This was already answered, or it is gone.' }

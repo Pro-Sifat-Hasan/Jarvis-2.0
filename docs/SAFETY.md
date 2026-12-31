@@ -16,7 +16,7 @@ The program takes the identity from the Discord account and decides which tools 
 
 ## What waits for your button
 
-The bot sends the exact text to your private chat with **Do it** and **Cancel**. Only your account can press it, it runs once, and it expires after a day.
+The bot sends the exact text to your private chat with buttons to do it, change it or cancel it. Only your account can press it, it runs once, and it expires after a day.
 
 - Always: WhatsApp messages, merges, releases, starting a workflow, changes in your notes, and adding or removing a scheduled task.
 - A scheduled task may look things up by itself. Whatever it wants to change waits for your button too, also what `autonomy` allows.
@@ -24,6 +24,8 @@ The bot sends the exact text to your private chat with **Do it** and **Cancel**.
 - Unless you list them in `autonomy`: new issues, comments, labels, running failed CI jobs again. Even then only in **private** repositories you can write to, and never in an answer that has read WhatsApp.
 
 A merge also needs passed checks and the same commit you were shown, and it never goes to the live branch of your main project (set `project.github`).
+
+Other buttons: a question can be answered by the person it was put to, or by you. Work that failed can be started again by the person who asked for it, or by you. Only you can approve a request, stop a task or change the standup.
 
 ## What does not exist
 
@@ -34,6 +36,8 @@ There is no tool to delete a repository or branch, force-push, change secrets, a
 Every remembered line knows where it was said. Lines from your private chat are used only when you are alone with the bot; lines from a private channel only in that channel; lines from a call only for people who were in it. This is decided before the AI sees anything.
 
 Its own notes lie in `<dataDir>/memory`, one folder for each project. Only you and the people in `builders.json` can cause it to write there. What it did not learn in a channel everybody can read goes into a `private` folder, which it opens only when it is alone with you. Text that looks like a key or password is not saved. You can read, change and delete the files.
+
+What it learns from its mistakes is in `<dataDir>/lessons.json`: short rules it wrote itself after you or the people in `builders.json` corrected it. They change how it works and writes, never who may do what; that is decided in code. What it learned in a private place is used only when you are alone with it.
 
 In a call, your private notes are never given to the voice service. When you ask about yourself, in your own voice, only the answer to that question is; the others in the call hear it.
 

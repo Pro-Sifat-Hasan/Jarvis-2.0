@@ -78,7 +78,7 @@ export function createStandup({ dir, cfg = null, name, work, calls = () => [], c
     return layout({ name, day: now(), today: items(r.today), before: items(r.before), beforeTitle: last === atTime(midnight - DAY / 2, '00:00') ? "Yesterday's activity" : `Last workday, ${longDay(last).split(',')[0]}` })
   }
   async function show(s) {
-    await dm(s.text ? `${s.goes ? `Your standup for today. I post it at ${s.goes}. Anything to add or change? Just tell me here.` : 'Your standup for today. Press the button to post it.'}\n\n${s.text}` : 'I found no work of yours on GitHub today, so I have nothing to post in the standup. Tell me here what you did and I write it.', Boolean(s.text))
+    await dm(s.text ? `${s.goes ? `Your standup for today. I post it at ${s.goes}. Anything to add or change? Use the button, or just tell me here.` : 'Your standup for today. Press the button to post it.'}\n\n${s.text}` : 'I found no work of yours on GitHub today, so I have nothing to post in the standup. Tell me here what you did and I write it.', Boolean(s.text))
   }
   async function draft(change) {
     const s = load()

@@ -20,7 +20,7 @@ Everything is in `config.json` (start from `examples/config.example.json`). Rest
 |---|---|
 | `model` | `claude-sonnet-5-6` by default. Write the full name: a short name like `sonnet` can mean an older model in an older Claude Code |
 | `effort` | How long it thinks: `low`, `medium` (default), `high` |
-| `contextTokens` | When one long piece of work holds more than this, it is summarised and goes on (100,000, which is also the least) |
+| `contextTokens` | When one long piece of work holds more than this, it is summarised and goes on (400,000; the least is 100,000, which is cheaper but too little for big work) |
 | `memory.compactAt`, `memory.keepDays` | When the common memory is longer than this many characters, its older half is summarised (24,000). Lines older than 30 days go |
 | `budget.dailyUsd` | The daily limit. At 80% you get a message. At 100% it answers only you and starts no development for others. 0 = no limit |
 
@@ -36,7 +36,7 @@ The dollars are what the API would charge. On a Claude plan you do not pay them;
 | `project.show`, `project.hide` | What the bot may see of it, and what never |
 | `project.notes` | Your team's notes: `branch`, `paths`, `index`, `hide` |
 | `dev.baseBranch`, `dev.allowed`, `dev.checks`, `dev.format`, `dev.perDay` | Development, see [step 8](SETUP.md) |
-| `dev.contextTokens` | How much it holds in mind while it develops (300,000). Too little, and big work goes round in circles |
+| `dev.contextTokens` | How much it holds in mind while it develops (400,000). Too little, and big work goes round in circles |
 | `dev.review` | `false` switches off the second look at every change |
 | `dev.effort` | `high` by default: code is worth more thinking |
 | `dev.ownerCanMerge` | Merging its own pull requests from the chat |

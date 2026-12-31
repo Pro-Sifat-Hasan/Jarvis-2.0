@@ -6,6 +6,7 @@ import { createActions, createKinds } from './actions.mjs'
 import * as whatsapp from './whatsapp.mjs'
 import { createSchedule } from '../work/schedule.mjs'
 import { createProjectMemory } from '../brain/memory.mjs'
+import { proposal } from '../discord/ui.mjs'
 
 export const notes = createNotes(config.vault)
 export const schedule = createSchedule({ dir: DATA })
@@ -14,10 +15,8 @@ const live = (config.project?.liveBranch || 'origin/main').replace(/^origin\//, 
 export const kinds = createKinds({ notes, schedule, whatsapp: whatsapp.whatsappReady() ? whatsapp.send : null, isProtected: (repo, branch) => Boolean(config.project?.github) && repo.toLowerCase() === config.project.github.toLowerCase() && branch === live })
 export const actions = createActions({
   dir: DATA, kinds, auto: config.autonomy || [], log,
-  async ask(id, preview) {
+  async ask(id, preview, kind) {
     const dm = await api('POST', '/users/@me/channels', { recipient_id: config.ownerId })
-    // As plain text in a box, so nothing in it can look different from what it is.
-    await post(dm.id, { content: 'Shall I do this?', embeds: [{ description: `\`\`\`\n${preview.replaceAll('```', "'''").slice(0, 4000)}\n\`\`\`` }], allowed_mentions: { parse: [] },
-      components: [{ type: 1, components: [{ type: 2, style: 3, label: 'Do it', custom_id: `do:${id}` }, { type: 2, style: 2, label: 'Cancel', custom_id: `no:${id}` }] }] })
+    await post(dm.id, proposal(id, preview, kind))
   },
 })

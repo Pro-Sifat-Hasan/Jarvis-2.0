@@ -1,5 +1,17 @@
 # Changes
 
+## 2.3.0 (31 December 2026)
+
+**New**
+- Questions with buttons, and forms with choices, check marks and an input box. You can always write something else.
+- Everything that waits for you has a colour, a clear button and "Change…": say what should be different, and it asks again with the new text.
+- Buttons where you need them: approve a request, stop a task, try failed work again or in parts, open or change a pull request, change the standup.
+- It learns from its mistakes: when it is corrected, it writes itself a short rule and follows it from then on.
+- Writes more like a person.
+
+**Changed**
+- It holds 400,000 tokens in mind before it summarises a long piece of work (`contextTokens`, `dev.contextTokens`), so big work does not go round in circles.
+
 ## 2.2.0 (31 December 2026)
 
 **New**

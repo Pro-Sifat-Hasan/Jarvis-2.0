@@ -23,6 +23,8 @@ This repository holds only the program. Your name, notes, keys and settings stay
 | **Write your standup** | Every evening, from what you really did on GitHub: you see the draft first, then it goes to your team |
 | **Work while you talk** | Long tasks run in the background, up to three side by side with helpers of their own. Ask "how far are you?" at any time, in the chat or in a call |
 | **Keep its own memory** | One folder of short notes for each project, written by itself: decisions, traps, what you like |
+| **Learn from mistakes** | Correct it once: it writes itself a short rule and follows it from then on |
+| **Ask the easy way** | Questions come with buttons, or a small form with check marks and an input box |
 | **Speak in the chat** | Ask for an answer by voice, and it sends a voice message |
 | **Work by the clock** | Reminders and regular tasks: *"every Sunday at 9, tell me which pull requests wait for me"* |
 | **Watch its costs** | A meter, a daily limit, and automatic summaries, so it stays cheap |

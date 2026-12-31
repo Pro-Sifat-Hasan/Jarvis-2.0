@@ -8,7 +8,7 @@ import { createUsage } from './usage.mjs'
 
 export const MODEL = config.model || 'claude-sonnet-5-6'
 /** Above this many tokens a long run is summarised by itself and goes on (Claude Code's auto-compact; 100,000 is the least it takes). */
-export const COMPACT = String(Math.max(100_000, config.contextTokens || 100_000))
+export const COMPACT = String(Math.max(100_000, config.contextTokens || 400_000))
 /** The helpers it may use: Claude Code's own read-only ones. */
 export const HELPERS = ['Agent(Explore)', 'Agent(Plan)'], NO_HELPERS = ['Agent(general-purpose)', 'Agent(claude)', 'Agent(web-fetch)', 'Agent(claude-code-guide)']
 export const usage = createUsage({ dir: DATA, dailyUsd: config.budget?.dailyUsd })

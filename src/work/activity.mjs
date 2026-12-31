@@ -17,11 +17,13 @@ export function createActivity({ dir, now = Date.now }) {
   return {
     get, open: () => list.filter(open),
     /** kind: 'development' | 'task'. private: only for the owner alone. */
-    add({ kind, title, details = '', who, whoId, channel, private: secret = false, state = 'running' }) {
-      const x = { id: Math.max(0, ...list.map(i => i.id)) + 1, kind, title, details: details.slice(0, 6000), who, whoId, channel, private: secret, state, at: now(), step: '' }
+    add({ kind, title, details = '', who, whoId, channel, private: secret = false, state = 'running', job = null }) {
+      const x = { id: Math.max(0, ...list.map(i => i.id)) + 1, kind, title, details: details.slice(0, 6000), who, whoId, channel, private: secret, state, at: now(), step: '', ...(job && { job }) }
       list.push(x); save()
       return x.id
     },
+    /** True only the first time: a second press on the same button changes nothing. */
+    again(id) { const x = get(id); if (!x || open(x) || x.repeated) return null; x.repeated = true; save(); return x },
     /** What it is doing at this moment, in a few words. */
     step(id, step) { const x = get(id); if (!x || !open(x)) return; if (x.state === 'waiting') { x.state = 'running'; x.at = now() } x.step = String(step).slice(0, 200); if (now() - saved > 5000) save() },
     end(id, state, result = '') { const x = get(id); if (!x || !open(x)) return; Object.assign(x, { state, result: String(result).slice(0, 700), ended: now() }); save() },

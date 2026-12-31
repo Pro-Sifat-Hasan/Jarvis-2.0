@@ -5,7 +5,7 @@
   "about": "We are a small team that builds ... for ...",
   "model": "claude-sonnet-5-6",
   "effort": "medium",
-  "contextTokens": 100000,
+  "contextTokens": 400000,
   "budget": {
     "dailyUsd": 10
   },

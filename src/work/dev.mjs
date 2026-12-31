@@ -42,7 +42,7 @@ const check = (cmd, args, opt) => run(cmd, args, opt).then(() => '', e => `${e.s
 const rules = d => readFileSync(join(PROMPTS, 'dev.md'), 'utf8').replaceAll('{OWNER}', config.ownerName).replaceAll('{ABOUT}', d.name ? `This is the repository ${d.name}.` : config.about).replaceAll('{ALLOWED}', d.allowed ? d.allowed.join(', ') : 'every normal source, test and documentation file') + (d.name ? '' : local('dev-rules.local.md'))
 
 /** How much it may hold in mind before it is summarised. Too little, and big work goes round in circles. */
-const ROOM = String(Math.min(1_000_000, Math.max(100_000, DEV.contextTokens || 300_000)))
+const ROOM = String(Math.min(1_000_000, Math.max(100_000, DEV.contextTokens || 400_000)))
 let stopNow = null
 /** The owner stops the work that runs now. */
 export const stopBuild = () => { const s = stopNow; s?.(); return Boolean(s) }
@@ -150,7 +150,7 @@ export async function build(job, { log, dry = false, halted = () => false, step 
     }
   }
   for (let i = 0; i < ROUNDS; i++) {
-    said = await go(i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks or a reviewer found the problems below. Fix those that are real, and return the full JSON for the whole change again.\n\n${wrong.join('\n\n').slice(0, 12000)}`, d)
+    said = await go(i === 0 ? request : `${request}\n\nYour change for this request is already in the working folder (git HEAD is the original). The checks or a reviewer found the problems below. Fix those that are real, and return the full JSON for the whole change again. When a problem was a real mistake of yours, put into "learned" the rule that avoids it next time.\n\n${wrong.join('\n\n').slice(0, 12000)}`, d)
     if (said.status !== 'done') return { blocked: line(said.reason, 600) || 'The request needs more detail.' }
     list = await changes(d)
     if (!list.length) return { blocked: 'Nothing had to change in the code for this request.' }
