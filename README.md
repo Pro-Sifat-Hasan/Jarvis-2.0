@@ -60,8 +60,8 @@ Sign in when it asks, then close it with `/exit`.
 ## Step 3: Download and save the token
 
 ```powershell
-git clone https://github.com/Pro-Sifat-Hasan/jarvis-discord-bot
-cd jarvis-discord-bot
+git clone https://github.com/Pro-Sifat-Hasan/Jarvis-2.0
+cd Jarvis-2.0
 powershell -ExecutionPolicy Bypass -File .\set-token.ps1
 ```
 
@@ -278,10 +278,12 @@ If your pages need a signed-in user, describe it in `screens.local.md`, and put 
 The bot can also read a folder of Markdown notes, such as an Obsidian vault. It works on a copy and never changes your notes:
 
 ```json
-"vault": { "path": "D:/My Vault", "index": "Start Here.md", "hide": ["^Private/"], "hideSections": ["security"] }
+"vault": { "path": "D:/My Vault", "index": "Start Here.md", "hide": ["^Archive/"], "ownerOnly": ["^Private/"], "hideSections": ["security"] }
 ```
 
 `index` is the note that says where things are. Files and sections you hide, and text that looks like a key, password or card number, are taken out of the copy. For everything else only a rule in the prompt keeps it private, so hide what nobody on the server may ever learn.
+
+Notes that match `ownerOnly` are for you alone. The bot gets them only while it answers you in your own DM; in every other channel, in calls and in builds they are not loaded at all.
 
 ## Step 9: Let Claude Code use Discord (optional)
 

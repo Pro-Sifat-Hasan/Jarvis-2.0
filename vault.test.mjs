@@ -27,4 +27,12 @@ test('copies notes only, follows changes and deletions, never writes to the vaul
   writeFileSync(a, 'second, longer'); rmSync(join(path, 'two.md')); v.copyTo(dir)
   assert.equal(v.index(dir), 'second, longer'); assert.equal(existsSync(join(dir, 'owner-vault', 'two.md')), false); assert.equal(readFileSync(a, 'utf8'), 'second, longer')
 })
+test('owner-only notes are never in the copy, only in ownerNotes, and cleaned', t => {
+  const { path, dir } = setup(t), v = createVault({ path, hide: ['^Mine/never'], ownerOnly: ['^Mine/'] })
+  mkdirSync(join(path, 'Mine')); writeFileSync(join(path, 'Mine', 'me.md'), 'likes tea\nPassword: hunter2'); writeFileSync(join(path, 'Mine', 'never.md'), 'nobody'); writeFileSync(join(path, 'A', 'one.md'), 'open')
+  v.copyTo(dir)
+  assert.equal(existsSync(join(dir, 'owner-vault', 'Mine')), false); assert.equal(existsSync(join(dir, 'owner-vault', 'A', 'one.md')), true)
+  const s = v.ownerNotes(); assert.match(s, /likes tea/); assert.doesNotMatch(s, /hunter2|nobody|open/)
+})
+test('without owner-only notes there is nothing to add', t => { const { path } = setup(t); assert.equal(createVault({ path }).ownerNotes(), ''); assert.equal(createVault(undefined).ownerNotes(), '') })
 test('without a vault nothing happens', t => { const { dir } = setup(t), v = createVault(undefined); v.copyTo(dir); assert.equal(v.index(dir), ''); assert.equal(existsSync(join(dir, 'owner-vault')), false) })
