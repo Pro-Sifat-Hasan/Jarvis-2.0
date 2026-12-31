@@ -11,3 +11,5 @@ bot.log
 data/
 downloads/
 node_modules/
+repos/
+*.tmp.*

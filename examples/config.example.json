@@ -1,0 +1,54 @@
+{
+  "botName": "Jarvis",
+  "ownerId": "YOUR_DISCORD_USER_ID",
+  "ownerName": "Your Name",
+  "about": "We are a small team that builds ... for ...",
+  "model": "claude-sonnet-5-6",
+  "effort": "medium",
+  "contextTokens": 100000,
+  "budget": {
+    "dailyUsd": 10
+  },
+  "language": "English",
+  "listenIn": [],
+  "settle": {
+    "text": 5,
+    "voice": 8
+  },
+  "memory": {
+    "compactAt": 24000,
+    "keepDays": 30
+  },
+  "reminders": {
+    "firstHours": 3,
+    "onlineMinutes": 45,
+    "againHours": 20,
+    "from": 10,
+    "to": 21
+  },
+  "dataDir": "data",
+  "voiceHint": "Your product name, page names, common English words your team uses",
+  "call": {
+    "voice": "Charon",
+    "keepMeetings": false,
+    "languages": [
+      "en-US"
+    ]
+  },
+  "autonomy": [],
+  "project": {
+    "repo": "D:/code/my-project",
+    "github": "",
+    "liveBranch": "origin/main",
+    "hide": []
+  },
+  "dev": {
+    "baseBranch": "main",
+    "branchPrefix": "bot",
+    "allowed": [],
+    "otherRepos": false,
+    "perDay": 5,
+    "format": [],
+    "checks": []
+  }
+}

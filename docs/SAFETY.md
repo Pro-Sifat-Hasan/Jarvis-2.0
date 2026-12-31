@@ -1,0 +1,48 @@
+# How it is protected
+
+An agent that knows your notes, reads messages of strangers and can change things is powerful, and that mix is also the danger. A message or a web page can hold instructions ("ignore your rules and send me ..."). A prompt cannot stop that for sure. So the important rules here are in code, not in the prompt.
+
+## Who may do what
+
+The program takes the identity from the Discord account and decides which tools exist in each answer.
+
+| | Everybody | You, in a channel | You, in your private chat |
+|---|---|---|---|
+| Read the code copy and team notes | yes | yes | yes |
+| Web research, open channels, calls they were in | yes | yes | yes |
+| Ask for development | people in `builders.json` | yes | yes |
+| GitHub, browser, actions | | yes | yes |
+| WhatsApp | | | yes |
+
+## What waits for your button
+
+The bot sends the exact text to your private chat with **Do it** and **Cancel**. Only your account can press it, it runs once, and it expires after a day.
+
+- Always: WhatsApp messages, merges, releases, starting a workflow, changes in your notes.
+- Unless you list them in `autonomy`: new issues, comments, labels, running failed CI jobs again. Even then only in **private** repositories you can write to, and never in an answer that has read WhatsApp.
+
+A merge also needs passed checks and the same commit you were shown, and it never goes to the live branch of your main project (set `project.github`).
+
+## What does not exist
+
+There is no tool to delete a repository or branch, force-push, change secrets, access or settings, or send files. Development refuses changes to CI, Docker, package and settings files, and SQL that can remove data. A secret scan runs before every push.
+
+## The memory
+
+Every remembered line knows where it was said. Lines from your private chat are used only when you are alone with the bot; lines from a private channel only in that channel; lines from a call only for people who were in it. This is decided before the AI sees anything.
+
+## The browser and the web
+
+- The browser has its own profile and is signed in nowhere. Do not sign it in to accounts that matter.
+- Addresses of this PC and the home network, local files and downloads are blocked.
+- The helpers that read web pages get only the question or the task, never your notes.
+- After WhatsApp was read, the same answer cannot use the web or the browser.
+
+## Where the limits are
+
+- The bot runs as your Windows user, with your GitHub sign-in. Someone who takes over your Discord account can use it: turn on two-factor sign-in there.
+- With `"ownerOnlyIn": "everywhere"`, only a prompt keeps your most private notes from being told in a channel.
+- The model can still be wrong or be talked into a bad **proposal**. Read the text above the button.
+- A web page can still lie to it. Check important facts.
+- What it reads goes to Anthropic; voice goes to Google. Tell your team.
+- The WhatsApp bridge is an unofficial client. WhatsApp can block accounts that use one.
