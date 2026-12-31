@@ -10,16 +10,18 @@ This repository holds only the program. Your name, notes, keys and settings stay
 
 | | |
 |---|---|
-| **Answer like a colleague** | Mention it. It reads the conversation, screenshots and voice messages, checks your real code, and gives one reply to several messages in a row |
+| **Answer like a colleague** | Mention it. It reads the conversation, screenshots, documents (PDF, Word, Excel, PowerPoint) and voice files, checks your real code, and gives one reply to several messages in a row |
 | **Know you** | Reads your Markdown notes (an Obsidian vault, for example): who you are, how you work, what you decided |
 | **Remember everywhere** | What you ask in a channel, it knows in a call, and the other way round. Private things stay private |
 | **Talk** | Joins a voice channel, listens to everybody, and speaks when it is meant |
 | **Build** | Turns a request or an issue into a new branch and a pull request, in your main project or any other repository of yours |
 | **Handle GitHub** | Reads issues, pull requests, CI runs and logs; writes issues and comments; merges when you press the button |
-| **Use a computer** | Works in its own browser, and shows its screen live in the chat |
+| **Use a computer** | Works in its own browser. Ask "how far are you?" and it shows its screen |
 | **Research** | Looks things up on the web, with sources |
 | **WhatsApp** | Reads your chats for you and prepares replies; you press the button to send |
 | **Keep your notes fresh** | Tells you when a note is out of date and proposes the exact change; backs the notes up every day |
+| **Write your standup** | Every evening, from what you really did on GitHub: you see the draft first, then it goes to your team |
+| **Work by the clock** | Reminders and regular tasks: *"every Sunday at 9, tell me which pull requests wait for me"* |
 | **Watch its costs** | A meter, a daily limit, and automatic summaries, so it stays cheap |
 
 ## How it works
@@ -104,3 +106,7 @@ Only the owner can use these (except `leave`). Mention the bot, or write to it p
 ## More
 
 [Setup](docs/SETUP.md) · [All settings](docs/CONFIGURATION.md) · [Safety](docs/SAFETY.md) · [Changes](CHANGELOG.md)
+
+## Licence
+
+[MIT](LICENSE): use it, change it, share it.

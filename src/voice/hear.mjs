@@ -58,18 +58,21 @@ export function hear(a) {
     const file = join(cache, `${a.id}.audio`)
     try {
       if (voiceKey()) {
-        const text = (await hearOnline(await fetchFile(a, MAX_VOICE), a.content_type)).trim().slice(0, 6000)
+        const text = (await hearOnline(await fetchFile(a, MAX_VOICE), /^audio\//.test(a.content_type || '') ? a.content_type : byName(a))).trim().slice(0, 12_000)
         if (!text) return null
         writeFileSync(saved, text); log('heard online', a.id)
         return text
       }
       writeFileSync(file, await fetchFile(a, MAX_VOICE))
       const { stdout } = await run(process.platform === 'win32' ? join(VOICE, 'venv', 'Scripts', 'python.exe') : join(VOICE, 'venv', 'bin', 'python'), ['-I', join(ROOT, 'scripts', 'transcribe.py'), join(VOICE, 'model'), file, config.voiceHint || ''], { windowsHide: true, timeout: 300_000, maxBuffer: 4e6, encoding: 'utf8' })
-      const text = stdout.trim().slice(0, 6000)
+      const text = stdout.trim().slice(0, 12_000)
       writeFileSync(saved, text); log('heard', a.id)
       return text
     } catch (e) { log('could not hear', a.id, e.message.slice(0, 150)); return null } finally { rmSync(file, { force: true }) }
   }))
 }
-export const isVoice = a => /^audio\//.test(a.content_type || '')
+const SOUND = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', weba: 'audio/webm' }
+const byName = a => SOUND[String(a.filename).split('.').pop().toLowerCase()]
+/** A voice message, or a sound file somebody attached. */
+export const isVoice = a => /^audio\//.test(a.content_type || '') || Boolean(byName(a))
 export const isText = a => (/^text\//.test(a.content_type || '') || /\.(txt|md|csv|json|log)$/i.test(a.filename)) && a.size <= MAX_TEXT

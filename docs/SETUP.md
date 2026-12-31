@@ -240,7 +240,21 @@ Sign in once with `gh auth login`. Then ask for anything: *"which pull requests 
 
 ### Its own computer
 
-It needs Google Chrome. Ask *"open example.com and check the sign-up page on a small screen"* and watch its screen in the chat: the picture renews itself every few seconds. (Discord has no screen sharing for bots.) Set `"computer": { "show": true }` to see the window on your PC, or `"on": false` to switch it off.
+It needs Google Chrome. Ask *"open example.com and check the sign-up page on a small screen"* While it works, ask *"how far are you?"* and it sends one picture of its screen. (Discord has no screen sharing for bots.) Set `"computer": { "show": true }` to see the window on your PC, or `"on": false` to switch it off.
+
+### Your daily standup
+
+Put this in `config.json`, with the id of your team's standup channel:
+
+```json
+"standup": { "channel": "CHANNEL_ID", "draftAt": "18:00", "postAt": "18:30", "until": "22:00", "days": ["mon", "tue", "wed", "thu", "fri"], "skipRepos": ["me/private-notes"] }
+```
+
+At `draftAt` you get the draft privately, made from your commits, pull requests and calls of the day. Tell it what to add or change, or press *Post now* or *Skip today*. At `postAt` exactly that text goes to the channel. When the PC was off, it does this as soon as it is on again, until `until`. With no work found it asks you and posts nothing. `node bot.mjs --standup` shows what it would write.
+
+### Reminders and regular tasks
+
+Tell it privately: *"every Sunday at 9:00 tell me which pull requests wait for my review"* or *"remind me tomorrow at 17:00 to call Ann"*. You press the button once, and the results come to your private chat. Such a task can look things up, but any change it proposes still waits for your button.
 
 ### WhatsApp
 

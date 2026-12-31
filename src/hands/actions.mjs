@@ -17,10 +17,10 @@ const number = v => { need(Number.isInteger(Number(v)) && Number(v) > 0, 'The nu
 const repo = a => { need(REPO.test(a.repo || ''), 'Give the repository as owner/name.'); return a.repo }
 const labels = v => (Array.isArray(v) ? v : []).slice(0, 10).map(x => { need(typeof x === 'string' && /^[^,\r\n]{1,50}$/.test(x), 'A label is not valid.'); return x })
 /** Always wait for the owner's button. */
-export const ASK = new Set(['whatsapp_send', 'note_change', 'pr_merge', 'workflow_run', 'release_create'])
+export const ASK = new Set(['whatsapp_send', 'note_change', 'pr_merge', 'workflow_run', 'release_create', 'schedule_add', 'schedule_remove'])
 
 /** use: { gh, repoInfo, whatsapp(recipient, message), notes, protectedBranch: { repo, branch } } */
-export function createKinds({ gh = realGh, repoInfo = realRepoInfo, whatsapp, notes, isProtected = () => false } = {}) {
+export function createKinds({ gh = realGh, repoInfo = realRepoInfo, whatsapp, notes, schedule, isProtected = () => false } = {}) {
   const url = out => out.trim().split('\n').pop()
   return {
     issue_create: {
@@ -96,6 +96,20 @@ export function createKinds({ gh = realGh, repoInfo = realRepoInfo, whatsapp, no
       show: a => `Change my note "${a.note}"\nWhy: ${a.why}\n\n${a.find != null ? `OLD:\n${a.find}\n\nNEW:\n${a.replace || '(removed)'}` : a.append != null ? `ADD AT THE END:\n${a.append}` : `NEW NOTE:\n${a.content}`}`,
       run: a => notes.change(a),
     } }),
+    ...(schedule && {
+      schedule_add: {
+        help: '{ task: a complete description of what to do and what to tell the owner, at: "09:00", days?: ["sun",…,"sat"], date?: "2027-01-15" (only once) } - you do it by yourself at that time and send the result to the owner privately; also for a reminder',
+        check: a => schedule.check(a),
+        show: a => `New scheduled task, ${schedule.show(a)}`,
+        run: async a => `Scheduled: ${schedule.show(schedule.add(a))}`,
+      },
+      schedule_remove: {
+        help: '{ id } - from "schedule"',
+        check: a => { need(schedule.get(a.id), 'There is no such scheduled task.') },
+        show: a => `Stop the scheduled task, ${schedule.show(schedule.get(a.id) || {})}`,
+        run: async a => { schedule.remove(a.id); return 'It is removed.' },
+      },
+    }),
   }
 }
 

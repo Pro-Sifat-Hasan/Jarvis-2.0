@@ -1,7 +1,7 @@
 // The bot's own computer: a browser with its own profile, apart from the owner's. It starts signed in
 // nowhere, cannot open files, this PC or the home network, and downloads nothing. A helper Claude that
 // knows only the task drives it, so a web page can never reach the owner's notes or messages.
-// Bots cannot share a screen in Discord, so watch() shows it as a picture that renews itself.
+// Bots cannot share a screen in Discord, so watch() gets pictures of it: one is shown when somebody asks, or at the end.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

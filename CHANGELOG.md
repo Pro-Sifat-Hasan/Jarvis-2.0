@@ -1,5 +1,13 @@
 # Changes
 
+## 2.1.0 (31 December 2026)
+
+- The daily standup, written from the owner's work on GitHub: a private draft first, then in the team's channel.
+- Reminders and regular tasks, added with a button.
+- Reads PDF, Word, Excel and PowerPoint files, and sound files as well as voice messages.
+- No more live pictures of the browser in the chat. Ask how far it is and it shows one; at the end only one that matters.
+- MIT licence.
+
 ## 2.0.0 (31 December 2026)
 
 From a Discord teammate to a personal agent.

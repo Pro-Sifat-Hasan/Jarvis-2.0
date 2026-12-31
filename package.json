@@ -1,7 +1,8 @@
 {
   "name": "jarvis",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "A personal AI agent that works as your second self, in Discord",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "bot.mjs",

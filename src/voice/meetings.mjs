@@ -18,6 +18,8 @@ export function createMeetings({ dir, keepDays = 180, now = Date.now }) {
     },
     /** Calls older than keepDays are deleted; 0 keeps them. */
     tidy() { if (keepDays) for (const m of all()) if (now() - m.started > keepDays * 86_400_000) rmSync(file(m.id), { force: true }) },
+    /** The calls with others this person was in between two moments: only when, where and how many, not what was said. */
+    of(person, from, to) { return all().filter(m => m.started >= from && m.started < to && Object.hasOwn(m.people, person) && Object.keys(m.people).length > 1).map(m => ({ at: new Date(m.started).toTimeString().slice(0, 5), channel: m.channel, people: Object.keys(m.people).length })) },
     /** What this person may know, newest first, as text. except: the call that is going on. '' when there is nothing. */
     about(person, { owner = false, except, room = ROOM } = {}) {
       return all().filter(m => m.id !== except && (owner || Object.hasOwn(m.people, person))).slice(0, 200).map(m => {

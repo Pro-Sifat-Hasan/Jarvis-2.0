@@ -4,10 +4,12 @@ import { api, log, post } from '../discord/api.mjs'
 import { createNotes } from '../brain/notes.mjs'
 import { createActions, createKinds } from './actions.mjs'
 import * as whatsapp from './whatsapp.mjs'
+import { createSchedule } from '../work/schedule.mjs'
 
 export const notes = createNotes(config.vault)
+export const schedule = createSchedule({ dir: DATA })
 const live = (config.project?.liveBranch || 'origin/main').replace(/^origin\//, '')
-export const kinds = createKinds({ notes, whatsapp: whatsapp.whatsappReady() ? whatsapp.send : null, isProtected: (repo, branch) => Boolean(config.project?.github) && repo.toLowerCase() === config.project.github.toLowerCase() && branch === live })
+export const kinds = createKinds({ notes, schedule, whatsapp: whatsapp.whatsappReady() ? whatsapp.send : null, isProtected: (repo, branch) => Boolean(config.project?.github) && repo.toLowerCase() === config.project.github.toLowerCase() && branch === live })
 export const actions = createActions({
   dir: DATA, kinds, auto: config.autonomy || [], log,
   async ask(id, preview) {
