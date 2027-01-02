@@ -21,6 +21,7 @@ This repository holds only the program. Your name, notes, keys and settings stay
 | **WhatsApp** | Reads your chats for you and prepares replies; you press the button to send |
 | **Keep your notes fresh** | Tells you when a note is out of date and proposes the exact change; backs the notes up every day |
 | **Write your standup** | Every evening, from what you really did on GitHub: you see the draft first, then it goes to your team |
+| **Write your weekly report** | Ask for it, change the draft, press the button: it goes to your team's channel, split where Discord needs it |
 | **Work while you talk** | Long tasks run in the background, up to three side by side with helpers of their own. Ask "how far are you?" at any time, in the chat or in a call |
 | **Keep its own memory** | One folder of short notes for each project, written by itself: decisions, traps, what you like |
 | **Learn from mistakes** | Correct it once: it writes itself a short rule and follows it from then on |

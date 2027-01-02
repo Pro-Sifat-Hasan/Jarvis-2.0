@@ -21,12 +21,13 @@ const open = (c, guild, g) => readableByAll(c, guild, g.everyone, g.channels.get
 /** Unsure is no. */
 export async function isOpen(guild, channel) { try { const g = await guildOf(guild), c = g.channels.get(channel); return Boolean(c) && open(c, guild, g) } catch { return false } }
 export async function openChannels(guild, all = false) { const g = await guildOf(guild); return [...g.channels.values()].filter(c => [0, 5, 10, 11, ...(all ? [12] : [])].includes(c.type) && (all || open(c, guild, g))) }
-export async function messagesOf(channel, limit = 25) {
+export async function messagesOf(channel, limit = 25, chars = 500) {
   const list = await api('GET', `/channels/${channel}/messages?limit=${limit}`)
   return list.reverse().map(m => {
     let t = m.content || ''
     for (const u of m.mentions || []) t = t.replaceAll(`<@${u.id}>`, `@${u.global_name || u.username}`)
+    for (const e of m.embeds || []) t += ` ${[e.title, e.description, ...(e.fields || []).map(f => `${f.name}: ${f.value}`)].filter(Boolean).join(' ')}`
     if (m.attachments?.length) t += ` [${m.attachments.length} file(s)]`
-    return `[${new Date(m.timestamp).toString().slice(4, 21)}] ${m.author.global_name || m.author.username}: ${t.replace(/\s+/g, ' ').slice(0, 500)}`
+    return `[${new Date(m.timestamp).toString().slice(4, 21)}] ${m.author.global_name || m.author.username}: ${t.replace(/\s+/g, ' ').slice(0, chars)}`
   }).join('\n')
 }

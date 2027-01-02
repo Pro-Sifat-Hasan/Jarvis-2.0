@@ -1,5 +1,14 @@
 # Changes
 
+## 2.4.0 (2 January 2027)
+
+**New**
+- The weekly report: a draft from the whole week in the format of your earlier reports, changed as often as you like, then posted in as many messages as it needs.
+
+**Fixed**
+- It can read the server's channels from your private chat, with whole messages.
+- A busy week or day on GitHub is read completely, not only the last 60 commits.
+
 ## 2.3.0 (31 December 2026)
 
 **New**

@@ -37,10 +37,11 @@ import { api, log, post, sleep, token } from './discord/api.mjs'
 import { fetchFile, fromDiscord, hear, hearOnline, isText, isVoice, voiceKey } from './voice/hear.mjs'
 import { AGAIN, createTurn, withAdded } from './discord/pending.mjs'
 import { createDecisions, decisionsIn } from './work/decisions.mjs'
-import { buildIn, tasksIn, voiceIn } from './work/blocks.mjs'
+import { buildIn, tasksIn, voiceIn, weeklyIn } from './work/blocks.mjs'
 import { createActivity } from './work/activity.mjs'
 import { canSpeak, speak, voiceMessage } from './voice/speak.mjs'
 import { createStandup, workSince } from './work/standup.mjs'
+import { createWeekly } from './work/weekly.mjs'
 import { createQuestions } from './work/questions.mjs'
 import { createLessons, lessonsIn, withoutLessons } from './brain/lessons.mjs'
 import { answersOf, box, buttons, COLOUR, filled, questionButtons, questionForm, questionsIn, questionText, settled } from './discord/ui.mjs'
@@ -489,7 +490,7 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
   const facts = allFacts()
   const noteOf = x => ({ number: x.number, asked_by: x.who, in: x.where, when: new Date(x.at).toString(), note: x.note, ...(x.answer && { already_decided: x.answer }) })
   const rulings = isPrivate
-    ? { private_with_owner: true, schedule: schedule.all().map(x => ({ id: x.id, when_and_what: schedule.show(x) })), ...standupNow(), decisions_waiting: decisions.waiting().map(x => ({ ...noteOf(x), ...(said.some(y => y.referenced_message?.id === x.dm) && { this_is_the_note_they_reply_to: true }) })) }
+    ? { private_with_owner: true, schedule: schedule.all().map(x => ({ id: x.id, when_and_what: schedule.show(x) })), ...standupNow(), ...weeklyNow(), decisions_waiting: decisions.waiting().map(x => ({ ...noteOf(x), ...(said.some(y => y.referenced_message?.id === x.dm) && { this_is_the_note_they_reply_to: true }) })) }
     : { owner_decisions: decisions.decided(m.channel_id).map(x => ({ about: x.note, asked_by: x.who, decision: x.answer, when: new Date(x.answeredAt).toString() })), ...(decided && { just_decided: { about: decided.note, decision: decided.answer } }) }
   const system = view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }
   const mine = said.every(x => x.author.id === OWNER), guild = m.guild_id || (isPrivate ? undefined : await guildOf(m.channel_id))
@@ -546,6 +547,14 @@ async function answer(m, me, { tagged = true, listening = false, dry = false, mi
     if (about) {
       const r = await standup.say(about[1].toLowerCase(), about[2].trim()) || (isPrivate ? '' : 'The new draft is in your private messages.')
       remembered(`(standup: ${about[1].toLowerCase()} ${about[2].trim()}) ${r}`)
+      talking.set(talk, Date.now())
+      return r ? post(m.channel_id, { content: r, message_reference: { message_id: last.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true } }) : last
+    }
+    // The weekly report: a draft in the private chat, posted only when the owner says so.
+    const report = mine && config.weekly && weeklyIn(text)
+    if (report) {
+      const r = await weekly.say(report.word, report.text, report.day).catch(e => `That did not work: ${e.message.slice(0, 200)}`) || (isPrivate ? '' : 'The draft of your weekly report is in your private messages.')
+      remembered(`(weekly report: ${report.word} ${report.text}) ${r || 'The draft is shown.'}`)
       talking.set(talk, Date.now())
       return r ? post(m.channel_id, { content: r, message_reference: { message_id: last.id, fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: true } }) : last
     }
@@ -1004,7 +1013,7 @@ async function pressed(d, me) {
   }
 
   // Everything below is the owner's alone.
-  if (!['standup', 'dec', 'do', 'no', 'ch'].includes(kind)) return
+  if (!['standup', 'weekly', 'dec', 'do', 'no', 'ch'].includes(kind)) return
   if (!mine) return void await only(`Only ${BOSS} can decide this.`)
   if (paused() && kind !== 'no') return void await asleep()
   if (kind === 'standup') {
@@ -1013,6 +1022,14 @@ async function pressed(d, me) {
     if (a === 'change' && !sent) return void await open(box(`standup:change:${b}`, 'Your standup', 'What should I add or change?'))
     await become({ content: d.message.content, components: [] })
     const r = await standup.say(a, text).catch(e => `That did not work: ${e.message.slice(0, 200)}`)
+    return void (r && await dm(r))
+  }
+  if (kind === 'weekly') {
+    // The button of an older draft must not post a newer text.
+    if (b !== weekly.state()?.rev) return void await become(settled(d.message.content, 'There is a newer draft.'))
+    if (a === 'change' && !sent) return void await open(box(`weekly:change:${b}`, 'Your weekly report', 'What should I add or change?'))
+    await become({ content: d.message.content, components: [] })
+    const r = await weekly.say(a, text).catch(e => `That did not work: ${e.message.slice(0, 200)}`)
     return void (r && await dm(r))
   }
   if (kind === 'dec') {
@@ -1066,11 +1083,54 @@ function standupNow() {
   const s = standup.state()
   return { standup_today: { state: s.state, ...(s.text && { text: s.text }), ...(s.state === 'draft' && { goes_out_at: s.goes }) } }
 }
+
+// ── The weekly report, when the owner asks for it ──
+let myId = ''
+const weekly = createWeekly({
+  dir: DATA, cfg: config.weekly, name: config.weekly?.name || config.standup?.name || BOSS, log, who: () => ({ owner: OWNER, me: myId }),
+  work: since => workSince(since, { gh, skip: config.standup?.skipRepos, live: (config.project?.liveBranch || 'main').replace(/^origin\//, '') }),
+  calls: (from, to) => meetings?.of(OWNER, from, to) || [],
+  async standups(from, to) {
+    if (!config.standup) return []
+    const name = config.standup.name || BOSS, out = []
+    for (let before = '', n = 0; n < 5; n++) { // back to the first day of the week
+      const page = await api('GET', `/channels/${config.standup.channel}/messages?limit=100${before}`)
+      out.push(...page.filter(m => Date.parse(m.timestamp) >= from && Date.parse(m.timestamp) < to && (m.author.id === OWNER || (m.author.id === myId && m.content.split('\n')[0].includes(name)))))
+      if (page.length < 100 || Date.parse(page.at(-1).timestamp) < from) break
+      before = `&before=${page.at(-1).id}`
+    }
+    return out.reverse().map(m => m.content).filter(Boolean)
+  },
+  async compose(facts) {
+    const t = await think(JSON.stringify(facts), [], null, { system: readFileSync(join(PROMPTS, 'weekly.md'), 'utf8').replaceAll('{OWNER}', BOSS), purpose: 'weekly report' })
+    return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1))
+  },
+  async dm(text, rev) {
+    const c = await api('POST', '/users/@me/channels', { recipient_id: OWNER })
+    return post(c.id, { content: text, allowed_mentions: { parse: [] }, flags: 4, ...(rev && { components: buttons(['Post now', `weekly:post:${rev}`, 'green'], ['Change…', `weekly:change:${rev}`]) }) })
+  },
+  recent: async () => (await api('GET', `/channels/${config.weekly.channel}/messages?limit=100`)).reverse(),
+  async post(text) {
+    const m = await post(config.weekly.channel, { content: text, allowed_mentions: { parse: [] }, flags: 4 })
+    note({ scope: 'owner', place: 'weekly report', channel: config.weekly.channel, who: BOSS, whoId: OWNER, said: '(the weekly report)', reply: text })
+    return m
+  },
+  edit: (id, text) => api('PATCH', `/channels/${config.weekly.channel}/messages/${id}`, { content: text, allowed_mentions: { parse: [] } }),
+  remove: id => api('DELETE', `/channels/${config.weekly.channel}/messages/${id}`),
+})
+function weeklyNow() {
+  if (!config.weekly) return {}
+  const s = weekly.state()
+  return { weekly_report: { state: s.state, ...(s.week && { week: weekly.period() }), ...(s.state === 'draft' && { text: s.parts.join('\n\n') }) } }
+}
 /** One scheduled task, done like a question of the owner in their private chat. */
 async function runTask(x) {
   const view = await systemView(), c = await api('POST', '/users/@me/channels', { recipient_id: OWNER })
   const prompt = JSON.stringify({ now: new Date().toString(), channel: 'private chat', facts: allFacts(), memory: journal.view({ asker: OWNER, channel: '', ownerAlone: true }), system: view && { live_since: view.live_since, built_not_live_yet: view.built_not_live_yet }, private_with_owner: true, tagged: true, earlier_messages: [], scheduled_task: `Nobody wrote just now. ${BOSS} scheduled this earlier, and its time has come. Do it now and write the message ${BOSS} gets. If it says to report only when something is the case and it is not, output only [[SILENT]].`, answer_this: [{ from: BOSS, text: x.task }] })
   const t = (await think(prompt, [], view?.dir, { system: systemPrompt() + knows(view, true, true), purpose: 'scheduled tasks', ...handsFor({ person: OWNER, name: BOSS, channel: c.id, alone: true, unattended: true }) }))
+  // By itself it may only show a draft of the report, never post it.
+  const report = config.weekly && weeklyIn(t)
+  if (report?.word === 'draft') { const r = await weekly.say('draft', report.text, report.day); if (r) await dmOwner(r); return log('scheduled task', x.id, 'weekly draft') }
   const text = t.includes('[[SILENT]]') ? '' : t.replace(/\[\[[\s\S]*?\]\]/g, '').trim()
   if (text) { await dmOwner(text); note({ scope: 'owner', place: 'scheduled task', channel: c.id, who: BOSS, whoId: OWNER, said: x.task, reply: text }) }
   log('scheduled task', x.id, text ? 'done' : 'nothing to tell')
@@ -1104,6 +1164,7 @@ async function backup() {
 
 async function whoAmI() {
   const u = await api('GET', '/users/@me')
+  myId = u.id
   const roles = new Set(), roleNames = new Map()
   for (const g of await api('GET', '/users/@me/guilds')) for (const r of await api('GET', `/guilds/${g.id}/roles`)) { roleNames.set(r.id, r.name); if (r.tags?.bot_id === u.id) roles.add(r.id) }
   return { id: u.id, roles, roleNames }
@@ -1160,6 +1221,10 @@ if (flag === '--ask' || flag === '--ask-owner') {
 }
 if (flag === '--standup') { // node bot.mjs --standup: what it would write now, post nothing
   console.log(await standup.preview() || '(no work found today)'); process.exit(0)
+}
+if (flag === '--weekly') { // node bot.mjs --weekly [day]: what it would write for that week, posts nothing
+  myId = (await api('GET', '/users/@me')).id
+  console.log((await weekly.preview(channel)).join('\n\n=== next message ===\n\n') || '(no work found)'); process.exit(0)
 }
 if (flag === '--dm') { console.log('sent', (await dmOwner(readFileSync(0, 'utf8').trim(), process.argv.slice(3))).id); process.exit(0) }
 if (flag === '--change') { console.log(await prepareChange({ name: BOSS, request: process.argv.slice(3).join(' '), said: '', chat: '0' })); process.exit(0) } // what it would build for a request in a call; starts nothing

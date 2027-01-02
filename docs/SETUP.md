@@ -252,6 +252,14 @@ Put this in `config.json`, with the id of your team's standup channel:
 
 At `draftAt` you get the draft privately, made from your commits, pull requests and calls of the day. Tell it what to add or change, or press *Post now* or *Skip today*. At `postAt` exactly that text goes to the channel. When the PC was off, it does this as soon as it is on again, until `until`. With no work found it asks you and posts nothing. `node bot.mjs --standup` shows what it would write.
 
+### Your weekly report
+
+```json
+"weekly": { "channel": "CHANNEL_ID", "ends": "fri" }
+```
+
+Tell it *"make my weekly report"*. It reads your work on GitHub, your daily standups and your last reports of the week, and shows you the draft privately. Say what to change as often as you like, then press *Post now*. A long report goes out as several messages, cut between sections. A report it posted can still be changed the same way. `ends` is the last day of your week. `node bot.mjs --weekly` shows what it would write.
+
 ### Reminders and regular tasks
 
 Tell it privately: *"every Sunday at 9:00 tell me which pull requests wait for my review"* or *"remind me tomorrow at 17:00 to call Ann"*. You press the button once, and the results come to your private chat. Such a task can look things up, but any change it proposes still waits for your button.

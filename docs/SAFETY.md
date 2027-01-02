@@ -21,11 +21,12 @@ The bot sends the exact text to your private chat with buttons to do it, change 
 - Always: WhatsApp messages, merges, releases, starting a workflow, changes in your notes, and adding or removing a scheduled task.
 - A scheduled task may look things up by itself. Whatever it wants to change waits for your button too, also what `autonomy` allows.
 - The daily standup is the one text that goes out by the clock. You see it at least 15 minutes before, and can change or skip it.
+- The weekly report goes out only when you press its button or tell it to post the draft.
 - Unless you list them in `autonomy`: new issues, comments, labels, running failed CI jobs again. Even then only in **private** repositories you can write to, and never in an answer that has read WhatsApp.
 
 A merge also needs passed checks and the same commit you were shown, and it never goes to the live branch of your main project (set `project.github`).
 
-Other buttons: a question can be answered by the person it was put to, or by you. Work that failed can be started again by the person who asked for it, or by you. Only you can approve a request, stop a task or change the standup.
+Other buttons: a question can be answered by the person it was put to, or by you. Work that failed can be started again by the person who asked for it, or by you. Only you can approve a request, stop a task, or change the standup and the weekly report.
 
 ## What does not exist
 

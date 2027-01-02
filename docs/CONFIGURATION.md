@@ -53,6 +53,7 @@ The dollars are what the API would charge. On a Claude plan you do not pay them;
 | `vault.ownerOnly`, `vault.ownerOnlyIn` | Notes for you alone |
 | `vault.backupAt` | Time of the daily backup, for example `21:00` |
 | `standup.channel`, `name`, `draftAt`, `postAt`, `until`, `days`, `skipRepos` | Your daily standup, see [step 9](SETUP.md). Repositories in `skipRepos` are never mentioned |
+| `weekly.channel`, `name`, `ends` | Your weekly report, see [step 9](SETUP.md). `ends`: last day of your week, `fri` by default |
 | `computer.on`, `computer.show`, `computer.minutes`, `computer.chrome` | Its own browser: on or off, a visible window, the longest task (8), where Chrome is |
 | `whatsapp.command`, `args`, `port`, `task` | The WhatsApp bridge |
 

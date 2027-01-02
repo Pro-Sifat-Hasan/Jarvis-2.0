@@ -9,10 +9,12 @@ import { atTime, DAYS, dayOf } from './schedule.mjs'
 const DAY = 86_400_000, MINUTE = 60_000
 const one = (t, n) => clean(String(t || '')).replace(/\s+/g, ' ').trim().slice(0, n)
 
-const HISTORY = 'history(since:$since,author:{id:$me},first:60){nodes{oid message committedDate}}'
+const HISTORY = 'history(since:$since,author:{id:$me},first:100){nodes{oid message committedDate} pageInfo{hasNextPage endCursor}}'
 const QUERY = `query($me:ID!,$since:GitTimestamp!){viewer{login repositories(first:15,affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],ownerAffiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],orderBy:{field:PUSHED_AT,direction:DESC}){nodes{
 nameWithOwner pushedAt defaultBranchRef{name target{...on Commit{${HISTORY}}}} live:ref(qualifiedName:"LIVE"){target{...on Commit{${HISTORY}}}}
 pullRequests(first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title state createdAt mergedAt author{login} commits(last:40){nodes{commit{oid message committedDate author{user{login}}}}}}}}}}}`
+
+const MORE = 'query($me:ID!,$since:GitTimestamp!,$owner:String!,$name:String!,$ref:String!,$after:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){target{...on Commit{history(since:$since,author:{id:$me},first:100,after:$after){nodes{oid message committedDate} pageInfo{hasNextPage endCursor}}}}}}}'
 
 /** Everything the owner did on GitHub since then: [{ repo, commits: [{ at, what, live }], pull_requests }]. */
 export async function workSince(since, { gh, skip = [], live = 'main' }) {
@@ -22,6 +24,14 @@ export async function workSince(since, { gh, skip = [], live = 'main' }) {
   const hidden = new Set(skip.map(x => x.toLowerCase())), out = []
   for (const r of viewer.repositories.nodes) {
     if (Date.parse(r.pushedAt) < since || hidden.has(r.nameWithOwner.toLowerCase())) continue
+    // A busy week has more than one page of commits.
+    for (const [branch, name] of [[r.defaultBranchRef, r.defaultBranchRef?.name], [r.live, live]]) {
+      const h = branch?.target?.history, [owner, repo] = r.nameWithOwner.split('/')
+      for (let page = h?.pageInfo, n = 0; page?.hasNextPage && n < 10; n++) {
+        const next = (await ask(['-f', `query=${MORE}`, '-f', `me=${me}`, '-f', `since=${new Date(since).toISOString()}`, '-f', `owner=${owner}`, '-f', `name=${repo}`, '-f', `ref=refs/heads/${name}`, '-f', `after=${page.endCursor}`])).repository.ref.target.history
+        h.nodes.push(...next.nodes); page = next.pageInfo
+      }
+    }
     const onLive = r.live && r.defaultBranchRef?.name !== live ? new Set(r.live.target.history.nodes.map(c => c.oid)) : null
     const prs = r.pullRequests.nodes.filter(p => p.author?.login === viewer.login)
     const commits = new Map()
